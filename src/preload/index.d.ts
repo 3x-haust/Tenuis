@@ -1,7 +1,7 @@
-import type { TenuisApi } from '../shared/types'
+import type { ThreeXhaustDesktopApi } from '../shared/types'
 
 declare global {
   interface Window {
-    tenuis: TenuisApi
+    threeXhaustDesktop: ThreeXhaustDesktopApi
   }
 }

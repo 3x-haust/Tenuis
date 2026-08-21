@@ -6,7 +6,7 @@ labels:
 body:
   - type: markdown
     attributes:
-      value: Thanks for helping improve Tenuis. Do not include credentials or private source code.
+      value: Thanks for helping improve 3xhaustDesktop. Do not include credentials or private source code.
   - type: textarea
     id: problem
     attributes:
@@ -24,7 +24,7 @@ body:
   - type: input
     id: version
     attributes:
-      label: Tenuis version
+      label: 3xhaustDesktop version
     validations:
       required: true
   - type: input

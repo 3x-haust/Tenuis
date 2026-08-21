@@ -4,7 +4,8 @@
 
 Do not open a public issue for a vulnerability that could expose credentials, local files, shell access, or provider traffic.
 
-Use GitHub's private vulnerability reporting for this repository. Include:
+Use GitHub's private vulnerability reporting at
+https://github.com/3x-haust/3xhaustdesktop/security/advisories/new. Include:
 
 - affected versions or commit;
 - operating system;
@@ -17,7 +18,7 @@ Reports will be acknowledged as soon as practical. A fix and disclosure timeline
 
 ## Security boundaries
 
-Tenuis handles sensitive local capabilities:
+3xhaustDesktop handles sensitive local capabilities:
 
 - provider credentials;
 - local project files;

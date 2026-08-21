@@ -1,0 +1,124 @@
+name: Release desktop packages
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: 22.19.0
+  NPM_VERSION: 11.5.2
+  X3HAUSTPI_REF: 3476188f6337db83c064d98c0502a923774405ff
+
+jobs:
+  package:
+    name: Package ${{ matrix.os }} ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            arch: arm64
+            signing: mac
+          - os: macos-15
+            arch: x64
+            signing: mac
+          - os: windows-2025
+            arch: x64
+            signing: windows
+          - os: windows-2025
+            arch: arm64
+            signing: windows
+          - os: ubuntu-24.04
+            arch: x64
+            signing: none
+          - os: ubuntu-24.04-arm
+            arch: arm64
+            signing: none
+    runs-on: ${{ matrix.os }}
+    env:
+      npm_config_arch: ${{ matrix.arch }}
+      CSC_LINK: ${{ matrix.signing == 'mac' && secrets.MACOS_CSC_LINK || matrix.signing == 'windows' && secrets.WINDOWS_CSC_LINK || '' }}
+      CSC_KEY_PASSWORD: ${{ matrix.signing == 'mac' && secrets.MACOS_CSC_KEY_PASSWORD || matrix.signing == 'windows' && secrets.WINDOWS_CSC_KEY_PASSWORD || '' }}
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+    steps:
+      - name: Check out 3xhaustDesktop
+        uses: actions/checkout@v4
+        with:
+          path: 3xhaustdesktop
+      - name: Check out pinned 3xhaustPi
+        uses: actions/checkout@v4
+        with:
+          repository: 3x-haust/3xhaustPi
+          ref: ${{ env.X3HAUSTPI_REF }}
+          path: 3xhaustpi
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: 3xhaustdesktop/package-lock.json
+      - name: Pin npm
+        run: npm install --global npm@${{ env.NPM_VERSION }}
+      - name: Install reproducibly
+        working-directory: 3xhaustdesktop
+        run: npm ci
+      - name: Validate packaging contract
+        working-directory: 3xhaustdesktop
+        run: npm run test:packaging
+      - name: Build and package without publishing
+        working-directory: 3xhaustdesktop
+        run: npm run package -- --${{ matrix.arch }} --publish never
+      - name: Upload package artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: 3xhaustDesktop-${{ runner.os }}-${{ matrix.arch }}
+          path: |
+            3xhaustdesktop/release/*.dmg
+            3xhaustdesktop/release/*.zip
+            3xhaustdesktop/release/*.exe
+            3xhaustdesktop/release/*.AppImage
+            3xhaustdesktop/release/*.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: Publish GitHub Release
+    needs: package
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out release scripts
+        uses: actions/checkout@v4
+        with:
+          path: 3xhaustdesktop
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Download package artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: 3xhaustDesktop-*
+          path: release
+          merge-multiple: true
+      - name: Create checksums
+        run: npm --prefix 3xhaustdesktop run checksums -- ../release
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            gh release upload "${GITHUB_REF_NAME}" release/* --clobber
+          else
+            gh release create "${GITHUB_REF_NAME}" release/* --verify-tag --generate-notes --title "3xhaustDesktop ${GITHUB_REF_NAME}"
+          fi

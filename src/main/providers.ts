@@ -16,6 +16,17 @@ export interface ModelResponse {
   outputTokens: number
 }
 
+export class ProviderCallError extends Error {
+  constructor(
+    readonly kind: 'rate-limit' | 'quota' | 'availability' | 'auth' | 'request',
+    message: string,
+    readonly retryAfterMs?: number
+  ) {
+    super(message)
+    this.name = 'ProviderCallError'
+  }
+}
+
 function requireSecret(call: ModelCall): string {
   if (!call.secret) throw new Error(`${call.account.name} 연결에 인증 정보가 없습니다.`)
   return call.secret
@@ -29,7 +40,21 @@ async function requestJson(url: string, init: RequestInit): Promise<Record<strin
       (json.error as { message?: string } | undefined)?.message ??
       (json.message as string | undefined) ??
       `${response.status} ${response.statusText}`
-    throw new Error(message)
+    const retryAfter = response.headers.get('retry-after')
+    const retryAfterMs = retryAfter
+      ? /^\d+$/u.test(retryAfter)
+        ? Number(retryAfter) * 1_000
+        : Math.max(0, Date.parse(retryAfter) - Date.now())
+      : undefined
+    const normalized = message.toLowerCase()
+    const kind = response.status === 429
+      ? /quota|billing|credit/u.test(normalized) ? 'quota' : 'rate-limit'
+      : response.status === 401 || response.status === 403
+        ? 'auth'
+        : response.status >= 500
+          ? 'availability'
+          : 'request'
+    throw new ProviderCallError(kind, message, retryAfterMs)
   }
   return json
 }
@@ -147,6 +172,8 @@ async function callCli(call: ModelCall): Promise<ModelResponse> {
 
 export async function callModel(call: ModelCall): Promise<ModelResponse> {
   switch (call.provider.kind) {
+    case 'openai-codex':
+      throw new Error('Codex subscription requests run through the shared 3xhaustPi runtime.')
     case 'anthropic':
       return callAnthropic(call)
     case 'google':
@@ -159,3 +186,5 @@ export async function callModel(call: ModelCall): Promise<ModelResponse> {
       return callOpenAI(call)
   }
 }
+
+export { ProviderLeaseRouter } from './provider-lease-router'

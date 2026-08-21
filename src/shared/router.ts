@@ -12,12 +12,20 @@ function remaining(account: Account): number {
   return Math.max(0, 1 - account.usage.usedRatio)
 }
 
-function eligible(account: Account, model: Model): boolean {
+function eligible(account: Account, model: Model, nowEpochMs: number): boolean {
   const available = remaining(account) > account.reserveRatio
   const servesModel = account.modelIds.length === 0 || account.modelIds.includes(model.id)
+  const cooldown = account.cooldownUntil ? Date.parse(account.cooldownUntil) : 0
+  const retryableFailure = account.lastFailureKind === 'rate-limit' ||
+    account.lastFailureKind === 'quota' ||
+    account.lastFailureKind === 'availability'
+  const failureAllowsRetry = !account.lastError ||
+    account.lastFailureKind === 'request' ||
+    (retryableFailure && cooldown <= nowEpochMs)
   return (
     account.enabled &&
-    !account.lastError &&
+    failureAllowsRetry &&
+    cooldown <= nowEpochMs &&
     available &&
     servesModel &&
     account.activeSessions < account.maxConcurrency
@@ -62,7 +70,11 @@ function modelCandidates(state: AppState, request: RouteRequest, pool?: AccountP
   return [selected, ...fallbacks]
 }
 
-export function selectRoute(state: AppState, request: RouteRequest): RouteDecision {
+export function selectRoute(
+  state: AppState,
+  request: RouteRequest,
+  nowEpochMs = Date.now()
+): RouteDecision {
   const pool = request.poolId ? state.pools.find((item) => item.id === request.poolId) : undefined
   const models = modelCandidates(state, request, pool)
 
@@ -77,9 +89,9 @@ export function selectRoute(state: AppState, request: RouteRequest): RouteDecisi
     const accounts = state.accounts
       .filter((account) => account.providerId === model.providerId)
       .filter((account) => !pool?.accountIds.length || pool.accountIds.includes(account.id))
-      .filter((account) => eligible(account, model))
+      .filter((account) => eligible(account, model, nowEpochMs))
 
-    const sticky = request.existingAccountId
+    const sticky = request.existingAccountId && pool?.sessionSticky !== false
       ? accounts.find((account) => account.id === request.existingAccountId)
       : undefined
     const account = sticky ?? [...accounts].sort((a, b) => scoreAccount(b, pool) - scoreAccount(a, pool))[0]

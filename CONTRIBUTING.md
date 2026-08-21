@@ -1,4 +1,4 @@
-# Contributing to Tenuis
+# Contributing to 3xhaustDesktop
 
 Thank you for contributing.
 
@@ -11,8 +11,10 @@ Thank you for contributing.
 
 ## Local setup
 
+Check out `3xhaustdesktop` and `3xhaustpi` as sibling directories, then use npm:
+
 ```bash
-npm install
+npm ci
 npm run dev
 ```
 
@@ -25,10 +27,16 @@ npm run dev
 5. Run the validation commands before opening a pull request.
 
 ```bash
+npm run test:packaging
 npm run typecheck
 npm test
-npm run build
+npm run build:smoke
+npm run package:smoke
 ```
+
+Desktop binaries are released only through GitHub Releases. Do not run or add
+an npm publish path. Signing and notarization credentials belong in repository
+secrets, never source files.
 
 ## Pull requests
 
@@ -55,7 +63,7 @@ Use short imperative messages with a conventional prefix:
 
 ## UI contributions
 
-Tenuis favors restrained desktop UI, clear hierarchy, keyboard access, and information density appropriate for code work. Keep product copy direct and avoid decorative AI conventions that do not improve comprehension.
+3xhaustDesktop favors restrained desktop UI, clear hierarchy, keyboard access, and information density appropriate for code work. Keep product copy direct and avoid decorative AI conventions that do not improve comprehension.
 
 ## Licensing
 
