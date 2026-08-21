@@ -1,8 +1,7 @@
 # 3xhaustDesktop Design Contract
 
-This document is the human-readable companion to
-`src/renderer/src/design-contract.ts`. The TypeScript contract is authoritative
-for measurable values; this document explains how to apply them.
+This document is the authoritative design contract for the renderer. Measurable
+behavior is enforced by the renderer styles and Electron interaction tests.
 
 ## Identity
 
@@ -21,12 +20,7 @@ must communicate four traits:
    context, not ornamental cards or invented telemetry.
 
 Green is not a brand or primary-action color. It is reserved for recorded
-success status. The `image.png` and `image2.png` files are structural
-references only. 3xhaustDesktop
-adopts their project-to-chat hierarchy, readable center measure, persistent
-composer, and optional context pane. It does not copy product names, logos,
-signature colors, wording, icon sequences, composer shapes, browser import,
-sharing, commit controls, or other product-specific details.
+success status.
 
 ## Information Architecture
 
@@ -72,10 +66,10 @@ last turn.
 
 ## Tokens
 
-Only semantic tokens from `DESIGN_CONTRACT.tokens` may define application
-color, spacing, type, line height, and radii. Dark and light themes must map to
-the same semantic roles. One-off hex values, duplicate root token blocks, and
-component-local spacing scales are not allowed.
+Shared semantic renderer variables define application color, spacing, type,
+line height, and radii. Dark and light themes must map to the same semantic
+roles. One-off hex values, duplicate root token blocks, and component-local
+spacing scales are not allowed.
 
 Typography uses the system sans stack for interface text and a system
 monospace stack for code, identifiers, revisions, and measurements. Body text
@@ -136,5 +130,5 @@ At 1440×900, 1024×768, and 768×900:
 - empty, loading, queued, approval, error, and completed states use product
   language rather than implementation instructions.
 
-Visual references guide structure only. Passing requires observable 3xhaustDesktop
-behavior, keyboard use, responsive screenshots, and real Electron interaction.
+Passing requires observable 3xhaustDesktop behavior, keyboard use, responsive
+screenshots, and real Electron interaction.

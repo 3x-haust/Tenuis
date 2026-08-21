@@ -122,6 +122,147 @@ function deferred<T>() {
 }
 
 describe('TaskRuntime durable recovery', () => {
+  it('does not dispatch a coding session after cancellation wins during workspace preparation', async () => {
+    const store = new MemoryStore()
+    store.state.tasks = []
+    const workspaceEntered = deferred<void>()
+    const workspaceReleased = deferred<void>()
+    const runtime = new FakeRuntime()
+    const projects = {
+      withRoot: async (_projectId: string, operation: (root: string) => Promise<unknown>) => {
+        workspaceEntered.resolve()
+        await workspaceReleased.promise
+        return operation('/tmp/project')
+      }
+    }
+    const tasks = new TaskRuntime(
+      store as unknown as LocalStore,
+      projects as unknown as ProjectRegistry,
+      runtime as unknown as RuntimeSupervisor
+    )
+
+    const created = await tasks.create({
+      scope: 'project',
+      projectId: 'project_recovery_0001',
+      prompt: 'must remain cancelled',
+      modelId: 'auto',
+      approvalMode: 'show'
+    })
+    await workspaceEntered.promise
+    await tasks.cancel(created.task.id)
+    workspaceReleased.resolve()
+
+    await vi.waitFor(() => expect(store.state.tasks[0]?.status).toBe('cancelled'))
+    expect(runtime.requests.some(({ type }) => type === 'session.start')).toBe(false)
+  })
+
+  it('does not resume a persisted project task when file reads are denied', async () => {
+    const store = new MemoryStore()
+    store.state.settings.permissions.readFiles = 'deny'
+    const runtime = new FakeRuntime()
+    const tasks = new TaskRuntime(
+      store as unknown as LocalStore,
+      { withRoot: async (_projectId: string, operation: (root: string) => Promise<unknown>) => operation('/tmp/project') } as unknown as ProjectRegistry,
+      runtime as unknown as RuntimeSupervisor
+    )
+
+    await tasks.recover()
+
+    expect(runtime.requests.some(({ type }) => type === 'session.resume')).toBe(false)
+    expect(store.state.tasks[0]).toMatchObject({
+      status: 'failed',
+      error: 'File reads are blocked by policy.'
+    })
+  })
+
+  it('requires host authorization before recovering or restarting persisted work', async () => {
+    const store = new MemoryStore()
+    const authorize = vi.fn(async () => {
+      throw new Error('Project file access was not approved.')
+    })
+    const runtime = new FakeRuntime()
+    const projects = {
+      withRoot: async (_projectId: string, operation: (root: string) => Promise<unknown>) => operation('/tmp/project')
+    }
+    const tasks = new TaskRuntime(
+      store as unknown as LocalStore,
+      projects as unknown as ProjectRegistry,
+      runtime as unknown as RuntimeSupervisor,
+      undefined,
+      undefined,
+      undefined,
+      authorize
+    )
+
+    await tasks.recover()
+    expect(authorize).toHaveBeenCalledWith(expect.objectContaining({ id: 'task_recovery_0001' }), 'first')
+    expect(runtime.requests.some(({ type }) => type === 'session.resume')).toBe(false)
+
+    const task = persistedTask()
+    task.status = 'completed'
+    task.runtimeSessionId = undefined
+    task.messages = [{
+      id: 'message_recovery_0001',
+      role: 'user',
+      content: 'first',
+      createdAt: '2026-01-01T00:00:00.000Z'
+    }]
+    store.state.tasks = [task]
+    await expect(tasks.editMessage(task.id, task.messages[0]!.id, 'edited')).rejects.toThrow(
+      'Project file access was not approved.'
+    )
+    expect(runtime.requests.some(({ type }) => type === 'session.start')).toBe(false)
+  })
+
+  it('requires host authorization before approving a renderer-requested patch', async () => {
+    const store = new MemoryStore()
+    store.state.tasks = []
+    const authorizePatch = vi.fn(async () => {
+      throw new Error('Project file write was not approved.')
+    })
+    const runtime = new FakeRuntime()
+    const tasks = new TaskRuntime(
+      store as unknown as LocalStore,
+      { withRoot: async (_projectId: string, operation: (root: string) => Promise<unknown>) => operation('/tmp/project') } as unknown as ProjectRegistry,
+      runtime as unknown as RuntimeSupervisor,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      authorizePatch
+    )
+
+    const created = await tasks.create({
+      scope: 'project',
+      projectId: 'project_recovery_0001',
+      prompt: 'propose a patch',
+      modelId: 'auto',
+      approvalMode: 'show'
+    })
+    await vi.waitFor(() => expect(runtime.requests.some(({ type }) => type === 'session.start')).toBe(true))
+    const started = runtime.requests.find(
+      (request): request is Extract<RuntimeRequest, { type: 'session.start' }> => request.type === 'session.start'
+    )
+    if (!started) throw new Error('session was not started')
+    runtime.emit({
+      protocolVersion: PROTOCOL_VERSION,
+      type: 'runtime.event',
+      sessionId: started.sessionId,
+      event: {
+        type: 'patch.proposed',
+        patchId: 'patch_recovery_0001',
+        targetRevision: `sha256:${'a'.repeat(64)}`,
+        diff: '--- a/src/example.ts\n+++ b/src/example.ts',
+        files: ['src/example.ts']
+      }
+    })
+    await vi.waitFor(() => expect(store.state.tasks[0]?.status).toBe('awaiting-approval'))
+
+    await expect(tasks.approve(created.task.id)).rejects.toThrow('Project file write was not approved.')
+    expect(authorizePatch).toHaveBeenCalledWith(expect.objectContaining({ id: created.task.id }))
+    expect(runtime.requests.some(({ type }) => type === 'session.approve')).toBe(false)
+  })
+
   it('does not dispatch a coding session after cancellation wins during route acquisition', async () => {
     const store = new MemoryStore()
     store.state.tasks = []

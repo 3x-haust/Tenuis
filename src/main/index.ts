@@ -15,6 +15,7 @@ import type {
   ReviewComment,
   ReviewStatus,
   SkillInput,
+  Task,
   TaskRequest
 } from '../shared/types'
 import { PROTOCOL_VERSION, ProjectIdSchema, ProjectRelativePathSchema, RendererFrameSchema } from '../shared/protocol'
@@ -46,6 +47,7 @@ import { loginProviderOAuth, readProviderCatalog } from '3xhaustpi/auth-runtime'
 import { applyProviderCatalog, reconcileProviderConnections } from './model-catalog'
 import { runProjectCommand } from './workspace'
 import { migrateLegacyProfileFromAppData, resolveThreeXhaustDesktopStartupProfile } from './profile-migration'
+import { requiresTrustedPatchApproval } from './permission-policy'
 
 const appDataDirectory = app.getPath('appData')
 const startupProfile = resolveThreeXhaustDesktopStartupProfile(
@@ -274,6 +276,40 @@ async function authorizeProjectTask(request: TaskRequest): Promise<void> {
   const permissions = store.get().settings.permissions
   await authorizePermission(permissions.readFiles, 'Project file access', request.prompt.slice(0, 512))
   await authorizePermission(permissions.network, 'Network access', request.prompt.slice(0, 512))
+}
+
+async function authorizeStoredTask(task: Task, prompt: string): Promise<void> {
+  const scope = task.scope ?? (task.projectId ? 'project' : 'chat')
+  if (scope === 'project') {
+    if (!task.projectId) throw new Error('Project task is missing its project.')
+    await authorizeProjectTask({
+      scope: 'project',
+      projectId: task.projectId,
+      prompt,
+      modelId: task.modelId,
+      reasoningEffort: task.reasoningEffort,
+      approvalMode: task.approvalMode,
+    })
+    return
+  }
+  await authorizeProjectTask({
+    scope: 'chat',
+    prompt,
+    modelId: task.modelId,
+    reasoningEffort: task.reasoningEffort,
+    approvalMode: task.approvalMode,
+  })
+}
+
+async function authorizePatchApproval(task: Task): Promise<void> {
+  const permission = store.get().settings.permissions.writeFiles
+  const detail = task.changedFiles.length > 0
+    ? task.changedFiles.join('\n')
+    : `Apply the pending patch for ${task.title}`
+  await authorizePermission(permission, 'Project file write', detail)
+  if (permission === 'allow' && requiresTrustedPatchApproval(task.approvalMode, task.changedFiles)) {
+    await trustedMainApproval('Approve code changes', detail)
+  }
 }
 
 const rendererIpcCache = new Map<string, { fingerprint: string; response: RendererIpcResponse }>()
@@ -622,13 +658,19 @@ async function dispatchRendererRequest(request: RendererIpcRequest): Promise<unk
     case 'tasks.editMessage':
       return taskRuntime.editMessage(request.taskId, request.messageId, request.content, request.idempotencyKey)
     case 'tasks.revise': {
-      await taskRuntime.reject(request.taskId)
-      const comments = store.get().reviewComments
+      const task = store.get().tasks.find((candidate) => candidate.id === request.taskId)
+      if (!task) throw new Error('Task is unavailable.')
+      const prompt = store.get().reviewComments
         .filter((comment) => request.commentIds.includes(comment.id))
         .map((comment) => `${comment.filePath}:${comment.startLine}-${comment.endLine} ${comment.body}`)
+      const revisionPrompt = prompt.length
+        ? `다음 리뷰 의견을 반영해 수정해 주세요.\n${prompt.join('\n')}`
+        : '제안한 변경을 다시 검토하고 더 나은 패치를 만들어 주세요.'
+      await authorizeStoredTask(task, revisionPrompt)
+      await taskRuntime.reject(request.taskId)
       return taskRuntime.followUp(
         request.taskId,
-        comments.length ? `다음 리뷰 의견을 반영해 수정해 주세요.\n${comments.join('\n')}` : '제안한 변경을 다시 검토하고 더 나은 패치를 만들어 주세요.',
+        revisionPrompt,
         [],
         request.idempotencyKey
       )
@@ -924,9 +966,10 @@ app.whenReady().then(async () => {
     runtime,
     providerLeases,
     new ProviderCredentialBroker(),
-    join(app.getPath('userData'), 'general-chat-runtime')
+    join(app.getPath('userData'), 'general-chat-runtime'),
+    authorizeStoredTask,
+    authorizePatchApproval
   )
-  await taskRuntime.recover()
   store.subscribe((state) => {
     if (!mainWindow || mainWindow.isDestroyed()) return
     const push = RendererPushSchema.parse({
@@ -940,6 +983,7 @@ app.whenReady().then(async () => {
   })
   registerIpc()
   createWindow()
+  await taskRuntime.recover()
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })

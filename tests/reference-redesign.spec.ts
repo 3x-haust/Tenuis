@@ -105,10 +105,10 @@ test('renders the full-height three-region workbench and task-local tools at fix
     await expectNoPageOverflow()
 
     await page.getByRole('tab', { name: 'Agent' }).click()
-    await page.getByLabel('이미지 선택').setInputFiles(resolve('image.png'))
-    await expect(page.getByRole('img', { name: 'Pasted image 1' })).toBeVisible()
+    await page.getByLabel('이미지 선택').setInputFiles(resolve('resources/3xhaustdesktop.png'))
+    await expect(page.getByRole('img', { name: '3xhaustdesktop.png' })).toBeVisible()
     await page.screenshot({ path: `${evidence}/composer-image.png` })
-    await page.getByRole('button', { name: 'Pasted image 1 제거' }).click()
+    await page.getByRole('button', { name: '3xhaustdesktop.png 제거' }).click()
 
     await page.getByRole('button', { name: '설정' }).click()
     await expect(page.getByRole('heading', { name: '연결', exact: true })).toBeVisible(); await page.waitForTimeout(240)

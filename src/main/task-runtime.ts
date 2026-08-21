@@ -33,6 +33,9 @@ interface ProviderCredentialResolver {
   read(providerId: string): Promise<string | undefined>
 }
 
+type TaskExecutionAuthorizer = (task: Task, prompt: string) => Promise<void>
+type PatchApprovalAuthorizer = (task: Task) => Promise<void>
+
 function opaqueId(prefix: string): string {
   return `${prefix}_${randomUUID().replaceAll('-', '')}`
 }
@@ -176,7 +179,9 @@ export class TaskRuntime {
     private readonly runtime: RuntimeSupervisor,
     private readonly leases?: ProviderLeaseRouter,
     private readonly credentials?: ProviderCredentialResolver,
-    private readonly chatWorkspaceRoot?: string
+    private readonly chatWorkspaceRoot?: string,
+    private readonly authorizeTaskExecution?: TaskExecutionAuthorizer,
+    private readonly authorizePatchApproval?: PatchApprovalAuthorizer
   ) {
     runtime.subscribe((push) => { void this.onRuntimePush(push) })
     runtime.subscribeStatus((status) => {
@@ -201,6 +206,8 @@ export class TaskRuntime {
       this.sessionByTask.set(task.id, { sessionId })
       try {
         const state = this.store.get()
+        this.assertExecutionAllowed(task, state)
+        await this.authorizeTaskExecution?.(task, task.prompt)
         const route = await this.ensureRoute(task, state)
         await this.runtime.request({
           protocolVersion: PROTOCOL_VERSION,
@@ -319,6 +326,9 @@ export class TaskRuntime {
   ): Promise<Task> {
     const normalized = content.trim()
     if (!normalized) throw new Error('Edited message cannot be empty.')
+    const currentTask = this.requireTask(this.store.get(), taskId)
+    this.assertExecutionAllowed(currentTask, this.store.get())
+    await this.authorizeTaskExecution?.(currentTask, normalized)
     let attachments: ContextAttachment[] = []
     let shouldStart = false
     const state = await this.store.mutate((draft) => {
@@ -367,6 +377,8 @@ export class TaskRuntime {
     }
     const active = this.sessionByTask.get(taskId)
     if (!active?.patchId) throw new Error('No current patch is waiting for approval.')
+    const task = this.requireTask(this.store.get(), taskId)
+    await this.authorizePatchApproval?.(task)
     await this.runtime.request({
       protocolVersion: PROTOCOL_VERSION,
       requestId: opaqueId('request'),
@@ -590,10 +602,14 @@ export class TaskRuntime {
       const runWithRoot=task.scope==='chat'
         ? async(operation:(projectRoot:string)=>Promise<unknown>)=>{if(!this.chatWorkspaceRoot)throw new Error('일반 채팅 런타임 작업 영역을 사용할 수 없습니다.');await mkdir(this.chatWorkspaceRoot,{recursive:true,mode:0o700});return operation(this.chatWorkspaceRoot)}
         : async(operation:(projectRoot:string)=>Promise<unknown>)=>this.projects.withRoot(ProjectIdSchema.parse(task.projectId),operation)
-      this.taskBySession.set(nextSessionId, taskId)
-      this.sessionByTask.set(taskId, { sessionId: nextSessionId })
-      await runWithRoot((projectRoot) =>
-        this.runtime.request({
+      await runWithRoot(async (projectRoot) => {
+        if (this.store.get().tasks.find((candidate) => candidate.id === taskId)?.status === 'cancelled') {
+          await this.releaseRoute(taskId)
+          return
+        }
+        this.taskBySession.set(nextSessionId, taskId)
+        this.sessionByTask.set(taskId, { sessionId: nextSessionId })
+        await this.runtime.request({
           protocolVersion: PROTOCOL_VERSION,
           requestId: opaqueId('request'),
           type: 'session.start',
@@ -614,7 +630,7 @@ export class TaskRuntime {
           ...(route?.credential ? { credential: route.credential } : {}),
           ...runtimeSessionPolicy(task, state),
         })
-      )
+      })
     } catch (cause) {
       if(this.store.get().tasks.find((candidate)=>candidate.id===taskId)?.status!=='cancelled')await this.fail(taskId, cause instanceof Error ? cause.message : String(cause))
       if (sessionId) this.taskBySession.delete(sessionId)
@@ -647,6 +663,15 @@ export class TaskRuntime {
       return
     }
     await this.applyEvent(taskId, push.sessionId, push.event)
+  }
+
+  private assertExecutionAllowed(task: Task, state: AppState): void {
+    if (task.scope !== 'chat' && state.settings.permissions.readFiles === 'deny') {
+      throw new Error('File reads are blocked by policy.')
+    }
+    if (state.settings.permissions.network === 'deny') {
+      throw new Error('Network access is blocked by policy.')
+    }
   }
 
   private async applyEvent(taskId: string, sessionId: string, runtimeEvent: RuntimeCodingEvent): Promise<void> {

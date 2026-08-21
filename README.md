@@ -92,12 +92,9 @@ semantic-only 방식은 actuator authority를 분리하지만 이 표본의 mode
 latency와 throughput은 direct-tool보다 느렸습니다. 합성 수치를 실제
 provider 성능처럼 표시하지 않습니다.
 
-증거:
-
-- `../3xhaustpi/artifacts/real-llm/paired-1785484534806.json`
-- `artifacts/performance-comparison.json`
-- `artifacts/electron-real-llm.json`
-- `artifacts/g035-real-benchmark-gui.png`
+재현 가능한 benchmark gate는
+`src/runtime/executor-benchmark-artifact.test.ts`,
+`tests/electron-performance.spec.ts`, `tests/electron-real.spec.ts`에 있습니다.
 
 최신 GUI 5-run median은 ready 666.7 ms, idle CPU
 median-of-means/max 0.0345%/0.0803%, whole working set mean/max
@@ -108,16 +105,8 @@ coding runtime을 첫 작업 때만 별도 worker로 올리도록 분리했습�
 94.55/94.55 MiB보다 평균 RSS가 38.23% 낮습니다. 실제
 `openai-codex/gpt-5.6-terra` 조사 작업도 이 worker 경계에서 완료했습니다.
 
-UI와 runtime 증거:
-
-- `artifacts/g039-codex-summary-sidebar.png`
-- `artifacts/g040-codex-previous-messages.png`
-- `artifacts/g041-accessibility-computer-use.png`
-- `artifacts/g044-native-desktop-computer-use.png`
-- `artifacts/g045-tui-computer-use.png`
-- `artifacts/native-desktop-computer-use.json`
-- `artifacts/g042-tui-durable-queue.png`
-- `artifacts/g043-tui-project-chat-navigation.png`
+UI와 runtime 회귀 gate는 `tests/electron.spec.ts`,
+`tests/electron-interaction-audit.spec.ts`, `tests/tui-visual.spec.ts`에 있습니다.
 
 ## Development
 
