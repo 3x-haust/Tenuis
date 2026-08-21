@@ -175,6 +175,26 @@ describe('TaskRuntime durable recovery', () => {
     })
   })
 
+  it('does not resume an old direct checkpoint after file-write permission is revoked', async () => {
+    const store = new MemoryStore()
+    store.state.tasks[0]!.approvalMode = 'direct'
+    store.state.settings.permissions.writeFiles = 'deny'
+    const runtime = new FakeRuntime()
+    const tasks = new TaskRuntime(
+      store as unknown as LocalStore,
+      { withRoot: async (_projectId: string, operation: (root: string) => Promise<unknown>) => operation('/tmp/project') } as unknown as ProjectRegistry,
+      runtime as unknown as RuntimeSupervisor
+    )
+
+    await tasks.recover()
+
+    expect(runtime.requests.some(({ type }) => type === 'session.resume')).toBe(false)
+    expect(store.state.tasks[0]).toMatchObject({
+      status: 'failed',
+      error: 'Direct session recovery requires file writes to remain allowed.'
+    })
+  })
+
   it('requires host authorization before recovering or restarting persisted work', async () => {
     const store = new MemoryStore()
     const authorize = vi.fn(async () => {
@@ -217,7 +237,8 @@ describe('TaskRuntime durable recovery', () => {
   it('requires host authorization before approving a renderer-requested patch', async () => {
     const store = new MemoryStore()
     store.state.tasks = []
-    const authorizePatch = vi.fn(async () => {
+    const authorizePatch = vi.fn(async (task: Task) => {
+      if (task.approvalMode === 'direct') return
       throw new Error('Project file write was not approved.')
     })
     const runtime = new FakeRuntime()
@@ -237,7 +258,7 @@ describe('TaskRuntime durable recovery', () => {
       projectId: 'project_recovery_0001',
       prompt: 'propose a patch',
       modelId: 'auto',
-      approvalMode: 'show'
+      approvalMode: 'approve-write'
     })
     await vi.waitFor(() => expect(runtime.requests.some(({ type }) => type === 'session.start')).toBe(true))
     const started = runtime.requests.find(
@@ -257,9 +278,16 @@ describe('TaskRuntime durable recovery', () => {
       }
     })
     await vi.waitFor(() => expect(store.state.tasks[0]?.status).toBe('awaiting-approval'))
+    await tasks.followUp(created.task.id, 'queue another request', [], undefined, {
+      approvalMode: 'direct'
+    })
 
     await expect(tasks.approve(created.task.id)).rejects.toThrow('Project file write was not approved.')
-    expect(authorizePatch).toHaveBeenCalledWith(expect.objectContaining({ id: created.task.id }))
+    expect(authorizePatch).toHaveBeenCalledWith(expect.objectContaining({
+      id: created.task.id,
+      approvalMode: 'approve-write'
+    }))
+    expect(store.state.tasks[0]?.approvalMode).toBe('approve-write')
     expect(runtime.requests.some(({ type }) => type === 'session.approve')).toBe(false)
   })
 

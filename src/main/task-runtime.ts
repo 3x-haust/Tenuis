@@ -21,6 +21,7 @@ import { LocalStore } from './store'
 import type { ProviderLeaseRouter } from './provider-lease-router'
 import { activeMcpServers } from '../shared/extension-policy'
 import { collectMcpPromptContext, type McpPromptContext } from './mcp'
+import { isApprovalModeDowngrade } from './permission-policy'
 
 interface RuntimeRoute {
   binding: ConnectionBinding
@@ -207,6 +208,12 @@ export class TaskRuntime {
       try {
         const state = this.store.get()
         this.assertExecutionAllowed(task, state)
+        if (task.approvalMode === 'direct' && state.settings.permissions.writeFiles !== 'allow') {
+          throw new Error('Direct session recovery requires file writes to remain allowed.')
+        }
+        if (isApprovalModeDowngrade(state.settings.planningMode, task.approvalMode)) {
+          throw new Error('Session recovery requires the current approval policy to remain at least as permissive.')
+        }
         await this.authorizeTaskExecution?.(task, task.prompt)
         const route = await this.ensureRoute(task, state)
         await this.runtime.request({
@@ -287,9 +294,10 @@ export class TaskRuntime {
     let shouldStart = false
     const state = await this.store.mutate((draft) => {
       const task = this.requireTask(draft, taskId)
+      const active = task.status === 'running' || task.status === 'awaiting-approval'
       if (configuration?.modelId !== undefined) task.modelId = configuration.modelId
       if (configuration?.reasoningEffort !== undefined) task.reasoningEffort = configuration.reasoningEffort
-      if (configuration?.approvalMode !== undefined) task.approvalMode = configuration.approvalMode
+      if (configuration?.approvalMode !== undefined && !active) task.approvalMode = configuration.approvalMode
       if (requestKey && task.processedRequestKeys?.includes(requestKey)) {
         shouldStart = task.status === 'running' && !task.runtimeSessionId
         return
@@ -297,7 +305,7 @@ export class TaskRuntime {
       if (requestKey) {
         task.processedRequestKeys = [...(task.processedRequestKeys ?? []), requestKey].slice(-512)
       }
-      if (task.status === 'running' || task.status === 'awaiting-approval') {
+      if (active) {
         task.queuedPrompts.push({ prompt, attachments, ...(requestKey ? { requestKey } : {}) })
         task.events.push(event('message', `Queued follow-up ${task.queuedPrompts.length}`, prompt))
       } else {

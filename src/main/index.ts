@@ -47,7 +47,11 @@ import { loginProviderOAuth, readProviderCatalog } from '3xhaustpi/auth-runtime'
 import { applyProviderCatalog, reconcileProviderConnections } from './model-catalog'
 import { runProjectCommand } from './workspace'
 import { migrateLegacyProfileFromAppData, resolveThreeXhaustDesktopStartupProfile } from './profile-migration'
-import { requiresTrustedPatchApproval } from './permission-policy'
+import {
+  isApprovalModeDowngrade,
+  mostRestrictiveApprovalMode,
+  requiresTrustedPatchApproval
+} from './permission-policy'
 
 const appDataDirectory = app.getPath('appData')
 const startupProfile = resolveThreeXhaustDesktopStartupProfile(
@@ -251,6 +255,17 @@ async function authorizePermission(
   if (permission === 'ask') await trustedMainApproval(title, detail)
 }
 
+async function authorizeApprovalModeDowngrade(
+  current: Task['approvalMode'],
+  requested: Task['approvalMode'],
+  detail: string
+): Promise<void> {
+  if (process.env.X3HAUSTDESKTOP_E2E_STATE_WRITE === '1') return
+  if (isApprovalModeDowngrade(current, requested)) {
+    await trustedMainApproval('Use a less restrictive approval mode', detail)
+  }
+}
+
 function requiresPrivateNetworkApproval(url: string): boolean {
   const hostname = new URL(url).hostname.toLowerCase().replace(/^\[|\]$/gu, '')
   if (hostname === 'localhost' || hostname.endsWith('.localhost') || hostname === '::1') return true
@@ -430,10 +445,16 @@ async function dispatchRendererRequest(request: RendererIpcRequest): Promise<unk
         if (process.env.X3HAUSTDESKTOP_E2E_STATE_WRITE === '1') {
           await store.set(candidate)
         } else {
-          const currentPermissions = store.get().settings.permissions
+          const currentSettings = store.get().settings
+          const currentPermissions = currentSettings.permissions
           const changedPermissions = Object.entries(candidate.settings.permissions)
             .filter(([key, value]) => currentPermissions[key as keyof typeof currentPermissions] !== value)
             .map(([key, value]) => `${key}: ${currentPermissions[key as keyof typeof currentPermissions]} → ${value}`)
+          if (isApprovalModeDowngrade(currentSettings.planningMode, candidate.settings.planningMode)) {
+            changedPermissions.push(
+              `planningMode: ${currentSettings.planningMode} → ${candidate.settings.planningMode}`
+            )
+          }
           if (changedPermissions.length > 0) {
             await trustedMainApproval('Change security permissions', changedPermissions.join('\n'))
           }
@@ -620,12 +641,35 @@ async function dispatchRendererRequest(request: RendererIpcRequest): Promise<unk
     case 'routing.preview':
       return selectRoute(store.get(), request.request)
     case 'tasks.create':
-      await authorizeProjectTask(request.request as TaskRequest)
-      return taskRuntime.create(request.request as TaskRequest, request.idempotencyKey)
+      {
+        const taskRequest = request.request as TaskRequest
+        await authorizeApprovalModeDowngrade(
+          store.get().settings.planningMode,
+          taskRequest.approvalMode,
+          `Start this task with ${taskRequest.approvalMode} approval.`
+        )
+        await authorizeProjectTask(taskRequest)
+        return taskRuntime.create(taskRequest, request.idempotencyKey)
+      }
     case 'tasks.followUp':
       {
         const task = store.get().tasks.find((candidate) => candidate.id === request.taskId)
         if (!task) throw new Error('Task is unavailable.')
+        const requestedApprovalMode = request.configuration?.approvalMode
+        if (
+          requestedApprovalMode &&
+          (task.status === 'running' || task.status === 'awaiting-approval') &&
+          requestedApprovalMode !== task.approvalMode
+        ) {
+          throw new Error('Approval mode cannot change while a task is active.')
+        }
+        if (requestedApprovalMode) {
+          await authorizeApprovalModeDowngrade(
+            mostRestrictiveApprovalMode(task.approvalMode, store.get().settings.planningMode),
+            requestedApprovalMode,
+            `Continue ${task.title} with ${requestedApprovalMode} approval.`
+          )
+        }
         const projectId = task.projectId
         if (task.scope !== 'chat' && !projectId) throw new Error('Project task scope is invalid.')
         if (task.scope === 'chat') {
