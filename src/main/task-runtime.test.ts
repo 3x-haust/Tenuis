@@ -380,6 +380,7 @@ describe('TaskRuntime durable recovery', () => {
     }]
     store.state.settings.permissions.writeFiles = 'allow'
     store.state.settings.permissions.terminal = 'allow'
+    store.state.settings.planningMode = 'direct'
     const runtime = new FakeRuntime()
     const tasks = new TaskRuntime(
       store as unknown as LocalStore,
@@ -401,6 +402,33 @@ describe('TaskRuntime durable recovery', () => {
       approvalMode: 'direct',
       permissions: store.state.settings.permissions,
       strict: true,
+    })
+  })
+
+  it('uses a stricter current global mode for a stale direct task', async () => {
+    const store = new MemoryStore()
+    store.state.tasks = []
+    store.state.settings.permissions.writeFiles = 'allow'
+    store.state.settings.planningMode = 'approve-write'
+    const runtime = new FakeRuntime()
+    const tasks = new TaskRuntime(
+      store as unknown as LocalStore,
+      { withRoot: async (_projectId: string, operation: (root: string) => Promise<unknown>) => operation('/tmp/project') } as unknown as ProjectRegistry,
+      runtime as unknown as RuntimeSupervisor
+    )
+
+    await tasks.create({
+      scope: 'project',
+      projectId: 'project_recovery_0001',
+      prompt: 'resume under current policy',
+      modelId: 'auto',
+      approvalMode: 'direct'
+    })
+
+    await vi.waitFor(() => expect(runtime.requests.some(({ type }) => type === 'session.start')).toBe(true))
+    expect(runtime.requests.find(({ type }) => type === 'session.start')).toMatchObject({
+      type: 'session.start',
+      approvalMode: 'approve-write',
     })
   })
 

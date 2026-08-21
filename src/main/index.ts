@@ -317,12 +317,14 @@ async function authorizeStoredTask(task: Task, prompt: string): Promise<void> {
 }
 
 async function authorizePatchApproval(task: Task): Promise<void> {
-  const permission = store.get().settings.permissions.writeFiles
+  const settings = store.get().settings
+  const permission = settings.permissions.writeFiles
   const detail = task.changedFiles.length > 0
     ? task.changedFiles.join('\n')
     : `Apply the pending patch for ${task.title}`
   await authorizePermission(permission, 'Project file write', detail)
-  if (permission === 'allow' && requiresTrustedPatchApproval(task.approvalMode, task.changedFiles)) {
+  const approvalMode = mostRestrictiveApprovalMode(task.approvalMode, settings.planningMode)
+  if (permission === 'allow' && requiresTrustedPatchApproval(approvalMode, task.changedFiles)) {
     await trustedMainApproval('Approve code changes', detail)
   }
 }

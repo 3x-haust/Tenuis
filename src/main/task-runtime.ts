@@ -21,7 +21,7 @@ import { LocalStore } from './store'
 import type { ProviderLeaseRouter } from './provider-lease-router'
 import { activeMcpServers } from '../shared/extension-policy'
 import { collectMcpPromptContext, type McpPromptContext } from './mcp'
-import { isApprovalModeDowngrade } from './permission-policy'
+import { isApprovalModeDowngrade, mostRestrictiveApprovalMode } from './permission-policy'
 
 interface RuntimeRoute {
   binding: ConnectionBinding
@@ -74,7 +74,7 @@ function runtimeSessionPolicy(task: Task, state: AppState) {
     ? undefined
     : state.projects.find((candidate) => candidate.id === task.projectId)
   return {
-    approvalMode: task.approvalMode,
+    approvalMode: mostRestrictiveApprovalMode(task.approvalMode, state.settings.planningMode),
     permissions: state.settings.permissions,
     strict: !(
       project?.trust === 'trusted' &&

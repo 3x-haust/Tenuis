@@ -8,7 +8,7 @@ describe('3xhaustPi integration lock', () => {
       name: '3x-haust/3xhaustPi',
       id: '1315937954',
       lineage: 'standalone-source-port',
-      commit: '1aac40ab20799cc402cf489a2fac2463858c5735',
+      commit: '7d1ea9954984f0c0641898f3cb600538e0e2487d',
       upstreamSource: { repository: 'earendil-works/pi', commit: 'e9e86e1c832de1edfff2d42041c8f9087d72a0cf' },
     })
     expect({
@@ -19,7 +19,7 @@ describe('3xhaustPi integration lock', () => {
       provenanceRequired: threeXhaustPiIntegrationLock.release.provenanceRequired,
     }).toStrictEqual({
       workflow: '.github/workflows/3xhaust-compat.yml',
-      runId: '32468738303',
+      runId: '32471204480',
       runAttempt: 1,
       rulesetId: 19960696,
       provenanceRequired: true,
@@ -31,27 +31,27 @@ describe('3xhaustPi integration lock', () => {
     }))).toStrictEqual([
       {
         runner: 'linux-x64',
-        receiptSha256: '79ae816be8e9b7d36cc04eb9bfbcaae8c5c4af50e716008dd8845d34061e0e0c',
+        receiptSha256: '3be58095520c054090467483c3467e75e39e7969e1da4d769c6547ac1c94baa1',
         packages: [
-          { name: '@earendil-works/pi-ai', contentSha256: '47fed9e2218ba092d4315f6ccd0d2f10d994d3eefcef14a3f1de3db7bbcab397' },
+          { name: '@earendil-works/pi-ai', contentSha256: '269984f77c1daf4e58ef000aee1f8e624dfcaaa97e5b11cb31c6d99cee09bc88' },
           { name: '@earendil-works/pi-agent-core', contentSha256: '98ce09c96c752999b84fba20c693315729e899fea2787474ee5aa0d0b092c41d' },
           { name: '@3xhaust/pi-session', contentSha256: '7072d24bbb0167c4403924d7577b22a605c6a9a655741099027dc444cd107734' },
         ],
       },
       {
         runner: 'darwin-arm64',
-        receiptSha256: '3a4471d5b2feb4c3c8eb584c87efa9bb50a411d49e1b065c046b66fa26466ad8',
+        receiptSha256: '1637391369b639bbc5b8be075e70c0b659e6d58df83e0dfd21329f1d334f3fac',
         packages: [
-          { name: '@earendil-works/pi-ai', contentSha256: '41b43b7649658279cb9e903cf6817a938c67cd87c42a9fc4d4b106eec9f14c0c' },
+          { name: '@earendil-works/pi-ai', contentSha256: '24b4ccab30139301bc5c4c11f3480d4d2170a8cadf4685898147f5d87c6c6a5d' },
           { name: '@earendil-works/pi-agent-core', contentSha256: '98ce09c96c752999b84fba20c693315729e899fea2787474ee5aa0d0b092c41d' },
           { name: '@3xhaust/pi-session', contentSha256: '7072d24bbb0167c4403924d7577b22a605c6a9a655741099027dc444cd107734' },
         ],
       },
       {
         runner: 'win32-x64',
-        receiptSha256: '9fe8df8a1bb6b81b47af852632b7a830409275780f12ad4c31a04195b04e619f',
+        receiptSha256: 'fb4901df02ce686ebc82cb1c573b9114dd8236ad19cf20e4d7001f0d6a1b5560',
         packages: [
-          { name: '@earendil-works/pi-ai', contentSha256: '7e0fab256ef5cb7d975a726719ba1b55b0dd7a84a86d582f226de8ace6c07ffb' },
+          { name: '@earendil-works/pi-ai', contentSha256: '7285cdd97722cb25fa90db82879251b2b679c11ac8bdba9ce9816895215c2d24' },
           { name: '@earendil-works/pi-agent-core', contentSha256: '98ce09c96c752999b84fba20c693315729e899fea2787474ee5aa0d0b092c41d' },
           { name: '@3xhaust/pi-session', contentSha256: '7072d24bbb0167c4403924d7577b22a605c6a9a655741099027dc444cd107734' },
         ],
