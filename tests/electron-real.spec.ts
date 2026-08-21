@@ -44,7 +44,8 @@ test('runs one real coding task through the shared 3xhaustPi runtime', async () 
 
   const application = await electron.launch({
     args: ['out/main/index.js', `--user-data-dir=${profile}`, `--project=${project}`],
-    cwd: process.cwd()
+    cwd: process.cwd(),
+    env: { ...process.env, X3HAUSTDESKTOP_E2E_STATE_WRITE: '1' }
   })
   let page: Page | undefined
   let taskId: string | undefined

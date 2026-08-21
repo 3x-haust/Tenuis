@@ -81,7 +81,11 @@ test('tag release workflow covers each supported OS and architecture and only Gi
     assert.match(workflow, new RegExp(`os: ${os}\\s+arch: ${arch}`))
   }
   assert.match(workflow, /npm_config_arch: \$\{\{ matrix\.arch \}\}/)
-  assert.match(workflow, /npm ci/)
+  assert.match(workflow, /working-directory: 3xhaustpi\s+run: npm ci --ignore-scripts/)
+  assert.match(workflow, /working-directory: 3xhaustpi\s+run: npm run build/)
+  assert.match(workflow, /working-directory: 3xhaustdesktop\s+run: npm ci --ignore-scripts/)
+  assert.match(workflow, /run: npm rebuild electron/)
+  assert.match(workflow, /run: npm run verify:3xhaustpi-source/)
   assert.match(workflow, /npm run package -- --\$\{\{ matrix\.arch \}\} --publish never/)
   assert.match(workflow, /npm .*run checksums/)
   for (const secret of ['MACOS_CSC_LINK', 'MACOS_CSC_KEY_PASSWORD', 'APPLE_ID', 'APPLE_APP_SPECIFIC_PASSWORD', 'APPLE_TEAM_ID', 'WINDOWS_CSC_LINK', 'WINDOWS_CSC_KEY_PASSWORD']) {
@@ -89,4 +93,20 @@ test('tag release workflow covers each supported OS and architecture and only Gi
   }
   assert.match(workflow, /gh release (create|upload)/)
   assert.doesNotMatch(workflow, /npm publish/)
+  assert.match(workflow, /permissions:\s*\n\s+contents: read/)
+  assert.match(workflow, /release:\s*\n(?:.|\n)*?permissions:\s*\n\s+contents: write/)
+  assert.doesNotMatch(workflow, /uses: [^\s]+@v\d/)
+  assert.ok(
+    workflow.indexOf('secrets.MACOS_CSC_LINK') > workflow.indexOf('- name: Build and package without publishing'),
+    'signing secrets must be scoped to the packaging step',
+  )
+  const smoke = readFileSync('scripts/package-smoke.mjs', 'utf8')
+  assert.match(smoke, /electron\.launch/)
+  assert.match(smoke, /firstWindow/)
+  const workflowCommit = /X3HAUSTPI_REF:\s*([a-f0-9]{40})/u.exec(workflow)?.[1]
+  assert.equal(workflowCommit, packageJson.threeXhaustPiSource.commit)
+  const integrationLock = readFileSync('src/shared/three-xhaust-pi-lock.ts', 'utf8')
+  const integrationCommit = /repository:\s*\{[\s\S]*?commit:\s*'([a-f0-9]{40})'/u.exec(integrationLock)?.[1]
+  assert.equal(integrationCommit, workflowCommit)
+  assert.match(readFileSync('scripts/verify-3xhaustpi-source.mjs', 'utf8'), /git[\s\S]*rev-parse[\s\S]*diff[\s\S]*dist\/runtime\.js/u)
 })

@@ -31,6 +31,27 @@ describe('MCP connection test', () => {
     expect(result.detail).toMatch(/ENOENT/)
   })
 
+  it('does not expose unrelated application secrets to MCP test processes', async () => {
+    const previous = process.env.X3HAUSTDESKTOP_MCP_PRIVATE_TEST
+    process.env.X3HAUSTDESKTOP_MCP_PRIVATE_TEST = 'must-not-leak'
+    try {
+      const result = await testMcpServer({
+        id: 'environment',
+        name: 'Environment',
+        command: process.execPath,
+        args: [
+          '-e',
+          "process.stdin.once('data',()=>console.log(JSON.stringify({jsonrpc:'2.0',id:1,result:{serverInfo:{name:process.env.X3HAUSTDESKTOP_MCP_PRIVATE_TEST||'clean',version:'1.0'}}})))"
+        ],
+        enabled: true
+      })
+      expect(result).toEqual({ ok: true, detail: 'clean 1.0' })
+    } finally {
+      if (previous === undefined) delete process.env.X3HAUSTDESKTOP_MCP_PRIVATE_TEST
+      else process.env.X3HAUSTDESKTOP_MCP_PRIVATE_TEST = previous
+    }
+  })
+
   it('discovers and invokes one bounded read-only query capability over stdio', async () => {
     const script = [
       "const readline=require('node:readline')",

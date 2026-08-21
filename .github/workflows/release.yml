@@ -6,7 +6,7 @@ on:
       - 'v*'
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.ref }}
@@ -15,7 +15,7 @@ concurrency:
 env:
   NODE_VERSION: 22.19.0
   NPM_VERSION: 11.5.2
-  X3HAUSTPI_REF: 3476188f6337db83c064d98c0502a923774405ff
+  X3HAUSTPI_REF: 1aac40ab20799cc402cf489a2fac2463858c5735
 
 jobs:
   package:
@@ -43,43 +43,55 @@ jobs:
             arch: arm64
             signing: none
     runs-on: ${{ matrix.os }}
-    env:
-      npm_config_arch: ${{ matrix.arch }}
-      CSC_LINK: ${{ matrix.signing == 'mac' && secrets.MACOS_CSC_LINK || matrix.signing == 'windows' && secrets.WINDOWS_CSC_LINK || '' }}
-      CSC_KEY_PASSWORD: ${{ matrix.signing == 'mac' && secrets.MACOS_CSC_KEY_PASSWORD || matrix.signing == 'windows' && secrets.WINDOWS_CSC_KEY_PASSWORD || '' }}
-      APPLE_ID: ${{ secrets.APPLE_ID }}
-      APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
     steps:
       - name: Check out 3xhaustDesktop
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           path: 3xhaustdesktop
       - name: Check out pinned 3xhaustPi
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: 3x-haust/3xhaustPi
           ref: ${{ env.X3HAUSTPI_REF }}
           path: 3xhaustpi
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
           cache-dependency-path: 3xhaustdesktop/package-lock.json
       - name: Pin npm
         run: npm install --global npm@${{ env.NPM_VERSION }}
-      - name: Install reproducibly
+      - name: Install pinned runtime without lifecycle scripts
+        working-directory: 3xhaustpi
+        run: npm ci --ignore-scripts
+      - name: Build pinned runtime
+        working-directory: 3xhaustpi
+        run: npm run build
+      - name: Install desktop without lifecycle scripts
         working-directory: 3xhaustdesktop
-        run: npm ci
+        run: npm ci --ignore-scripts
+      - name: Rebuild vetted Electron binary
+        working-directory: 3xhaustdesktop
+        run: npm rebuild electron
+      - name: Verify immutable runtime source
+        working-directory: 3xhaustdesktop
+        run: npm run verify:3xhaustpi-source
       - name: Validate packaging contract
         working-directory: 3xhaustdesktop
         run: npm run test:packaging
       - name: Build and package without publishing
         working-directory: 3xhaustdesktop
+        env:
+          npm_config_arch: ${{ matrix.arch }}
+          CSC_LINK: ${{ matrix.signing == 'mac' && secrets.MACOS_CSC_LINK || matrix.signing == 'windows' && secrets.WINDOWS_CSC_LINK || '' }}
+          CSC_KEY_PASSWORD: ${{ matrix.signing == 'mac' && secrets.MACOS_CSC_KEY_PASSWORD || matrix.signing == 'windows' && secrets.WINDOWS_CSC_KEY_PASSWORD || '' }}
+          APPLE_ID: ${{ matrix.signing == 'mac' && secrets.APPLE_ID || '' }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ matrix.signing == 'mac' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ matrix.signing == 'mac' && secrets.APPLE_TEAM_ID || '' }}
         run: npm run package -- --${{ matrix.arch }} --publish never
       - name: Upload package artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: 3xhaustDesktop-${{ runner.os }}-${{ matrix.arch }}
           path: |
@@ -95,17 +107,19 @@ jobs:
     name: Publish GitHub Release
     needs: package
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     steps:
       - name: Check out release scripts
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           path: 3xhaustdesktop
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: ${{ env.NODE_VERSION }}
       - name: Download package artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: 3xhaustDesktop-*
           path: release

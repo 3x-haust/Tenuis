@@ -9,8 +9,17 @@ let profile = ''
 test.beforeEach(async () => { profile = await mkdtemp(join(tmpdir(), '3xhaustdesktop-electron-e2e-')) })
 test.afterEach(async () => { await rm(profile, { recursive: true, force: true }) })
 
-async function launch(project?: string): Promise<{ application: ElectronApplication; page: Page }> {
-  const application = await electron.launch({ args: ['out/main/index.js', `--user-data-dir=${profile}`, ...(project ? [`--project=${project}`] : [])], cwd: process.cwd() })
+async function launch(project?: string, allowFixtureStateWrite = true): Promise<{ application: ElectronApplication; page: Page }> {
+  const environment = Object.fromEntries(
+    Object.entries(process.env).filter((entry): entry is [string, string] => typeof entry[1] === 'string')
+  )
+  if (allowFixtureStateWrite) environment.X3HAUSTDESKTOP_E2E_STATE_WRITE = '1'
+  else delete environment.X3HAUSTDESKTOP_E2E_STATE_WRITE
+  const application = await electron.launch({
+    args: ['out/main/index.js', `--user-data-dir=${profile}`, ...(project ? [`--project=${project}`] : [])],
+    cwd: process.cwd(),
+    env: environment
+  })
   const page = await application.firstWindow()
   await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1440, 900))
   await expect(page).toHaveTitle('3xhaustDesktop')
@@ -80,6 +89,28 @@ test('boots the isolated runtime behind a narrow renderer bridge', async () => {
     await expect(page.locator('aside[aria-label="작업 도구"]')).toHaveAttribute('aria-hidden','true')
     await page.screenshot({path:'artifacts/refinement-2026-08-04/general-chat-narrow.png'})
   } finally { await application.close() }
+})
+
+test('patches settings without accepting stale renderer-owned project state', async () => {
+  const project = resolve('../3xhaustpi/packages/3xhaustpi/test/fixtures/coding-task')
+  const { application, page } = await launch(project, false)
+  try {
+    const result = await page.evaluate(async () => {
+      const api = (window as unknown as { threeXhaustDesktop: ThreeXhaustDesktopApi }).threeXhaustDesktop
+      const before = await api.state.get()
+      await api.state.save({
+        ...before,
+        projects: [],
+        settings: { ...before.settings, theme: 'light' }
+      })
+      return api.state.get()
+    })
+    expect(result.settings.theme).toBe('light')
+    expect(result.projects).toHaveLength(1)
+    expect(result.projects[0]?.name).toBe('coding-task')
+  } finally {
+    await application.close()
+  }
 })
 
 test('collapses completed work into a durable expandable activity summary', async () => {
@@ -292,12 +323,12 @@ test('keeps composer controls compact, dismisses menus, and accepts image contex
     await page.screenshot({ path: 'artifacts/reference-rebuild/12-live-model-catalog-dark.png' })
     await page.mouse.click(720, 20)
 
-    await page.getByLabel('이미지 선택').setInputFiles(resolve('image.png'))
-    await expect(page.getByRole('img', { name: 'Pasted image 1' })).toBeVisible({ timeout: 8_000 })
+    await page.getByLabel('이미지 선택').setInputFiles(resolve('resources/3xhaustdesktop.png'))
+    await expect(page.getByRole('img', { name: '3xhaustdesktop.png' })).toBeVisible({ timeout: 8_000 })
     await page.screenshot({ path: 'artifacts/reference-rebuild/11-image-attachment-light.png' })
-    await expect(page.getByRole('button', { name: 'Pasted image 1 제거' })).toBeVisible()
+    await expect(page.getByRole('button', { name: '3xhaustdesktop.png 제거' })).toBeVisible()
     await expect(page.getByRole('button', { name: '요청 전송' })).toBeEnabled()
-    await page.getByRole('button', { name: 'Pasted image 1 제거' }).click()
-    await expect(page.getByRole('img', { name: 'Pasted image 1' })).toBeHidden()
+    await page.getByRole('button', { name: '3xhaustdesktop.png 제거' }).click()
+    await expect(page.getByRole('img', { name: '3xhaustdesktop.png' })).toBeHidden()
   } finally { await application.close() }
 })

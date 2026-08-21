@@ -63,8 +63,11 @@ test('captures the real event-driven TUI in tmux and records idle resources', as
     }
     expect(captured).toContain('Ready')
     await execFileAsync('tmux', ['send-keys', '-t', session, '-l', '로그인 오류를 조사하고 수정해'])
+    await expect.poll(
+      async () => (await execFileAsync('tmux', ['capture-pane', '-t', session, '-p', '-e'])).stdout,
+      { timeout: 5_000 }
+    ).toContain('로그인 오류를 조사하고 수정해')
     captured = (await execFileAsync('tmux', ['capture-pane', '-t', session, '-p', '-e'])).stdout
-    expect(captured).toContain('로그인 오류를 조사하고 수정해')
 
     const panePid = Number((await execFileAsync('tmux', ['display-message', '-p', '-t', session, '#{pane_pid}'])).stdout.trim())
     const childOutput = await execFileAsync('pgrep', ['-P', String(panePid)]).then((result) => result.stdout.trim()).catch(() => '')

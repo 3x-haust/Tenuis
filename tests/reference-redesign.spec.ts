@@ -12,7 +12,7 @@ test('renders the full-height three-region workbench and task-local tools at fix
   const projectPath = join(profile, 'coding-task')
   await cp(resolve('../3xhaustpi/packages/3xhaustpi/test/fixtures/coding-task'), projectPath, { recursive: true })
   await mkdir(evidence, { recursive: true })
-  const application = await electron.launch({ args: ['out/main/index.js', `--user-data-dir=${profile}`, `--project=${projectPath}`], cwd: process.cwd() })
+  const application = await electron.launch({ args: ['out/main/index.js', `--user-data-dir=${profile}`, `--project=${projectPath}`], cwd: process.cwd(), env: { ...process.env, X3HAUSTDESKTOP_E2E_STATE_WRITE: '1' } })
   try {
     const page = await application.firstWindow()
     const viewport = async (width: number, height: number) => {

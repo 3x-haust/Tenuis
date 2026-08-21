@@ -10,6 +10,19 @@ const SemanticPromptSchema = z.string().min(1).max(64_000)
 const ProjectRootSchema = z.string().min(1).max(4_096).refine((value) => !value.includes('\0'), 'project root contains a null byte')
 const ProviderRouteSchema = z.string().min(1).max(128).regex(/^[A-Za-z0-9._:-]+$/)
 const ProviderCredentialSchema = z.string().min(1).max(16_384).refine((value) => !value.includes('\0'))
+const ApprovalModeSchema = z.enum(['direct', 'show', 'approve', 'approve-write'])
+const PermissionModeSchema = z.enum(['allow', 'ask', 'deny'])
+const PermissionPolicySchema = z.object({
+  readFiles: PermissionModeSchema,
+  writeFiles: PermissionModeSchema,
+  deleteFiles: PermissionModeSchema,
+  terminal: PermissionModeSchema,
+  git: PermissionModeSchema,
+  network: PermissionModeSchema,
+  externalTools: PermissionModeSchema,
+  computerUse: PermissionModeSchema,
+  outsideProject: PermissionModeSchema,
+}).strict()
 export const RUNTIME_EVENT_DATABASE_NAME = '3xhaustdesktop-runtime.sqlite' as const
 export const RUNTIME_SESSION_DATABASE_NAME = '3xhaustpi-state.sqlite' as const
 
@@ -39,6 +52,9 @@ export const RuntimeRequestSchema = z.discriminatedUnion('type', [
     provider: ProviderRouteSchema.optional(),
     model: ProviderRouteSchema.optional(),
     credential: ProviderCredentialSchema.optional(),
+    approvalMode: ApprovalModeSchema,
+    permissions: PermissionPolicySchema,
+    strict: z.boolean(),
   }).strict(),
   z.object({
     protocolVersion: ProtocolVersionSchema,
@@ -58,6 +74,9 @@ export const RuntimeRequestSchema = z.discriminatedUnion('type', [
     type: z.literal('session.resume'),
     sessionId: SessionIdSchema,
     credential: ProviderCredentialSchema.optional(),
+    approvalMode: ApprovalModeSchema,
+    permissions: PermissionPolicySchema,
+    strict: z.boolean(),
   }).strict(),
   z.object({
     protocolVersion: ProtocolVersionSchema,
@@ -220,8 +239,13 @@ export const RuntimePushSchema = z.object({
 }).strict()
 
 export type RuntimeRequest = z.infer<typeof RuntimeRequestSchema>
+export type RuntimeSessionRequest = Extract<RuntimeRequest, { type: 'session.start' | 'session.resume' }>
 export type RuntimeResponse = z.infer<typeof RuntimeResponseSchema>
 export type RuntimeReady = z.infer<typeof RuntimeReadySchema>
 export type RuntimeCodingEvent = z.infer<typeof RuntimeCodingEventSchema>
 export type RuntimePush = z.infer<typeof RuntimePushSchema>
 export type RuntimeFrameResult = z.infer<typeof RendererFrameSchema>
+
+export function shouldAutoApproveRuntimeSession(request: RuntimeSessionRequest): boolean {
+  return request.approvalMode === 'direct' && request.permissions.writeFiles === 'allow'
+}

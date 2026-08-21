@@ -65,6 +65,21 @@ function taskMetrics(): NonNullable<Task['metrics']> {
   }
 }
 
+function runtimeSessionPolicy(task: Task, state: AppState) {
+  const project = task.scope === 'chat'
+    ? undefined
+    : state.projects.find((candidate) => candidate.id === task.projectId)
+  return {
+    approvalMode: task.approvalMode,
+    permissions: state.settings.permissions,
+    strict: !(
+      project?.trust === 'trusted' &&
+      state.settings.permissions.terminal === 'allow' &&
+      state.settings.permissions.git === 'allow'
+    ),
+  }
+}
+
 function completionSummary(task: Task): string {
   const files = task.changedFiles.slice(0, 6)
   const validation = [...task.events].reverse().find(({ type }) => type === 'validation')
@@ -185,13 +200,15 @@ export class TaskRuntime {
       this.taskBySession.set(sessionId, task.id)
       this.sessionByTask.set(task.id, { sessionId })
       try {
-        const route = await this.ensureRoute(task, this.store.get())
+        const state = this.store.get()
+        const route = await this.ensureRoute(task, state)
         await this.runtime.request({
           protocolVersion: PROTOCOL_VERSION,
           requestId: opaqueId('request'),
           type: 'session.resume',
           sessionId,
-          ...(route?.credential ? { credential: route.credential } : {})
+          ...(route?.credential ? { credential: route.credential } : {}),
+          ...runtimeSessionPolicy(task, state),
         })
       } catch (cause) {
         this.taskBySession.delete(sessionId)
@@ -345,6 +362,9 @@ export class TaskRuntime {
   }
 
   async approve(taskId: string): Promise<AppState> {
+    if (this.store.get().settings.permissions.writeFiles === 'deny') {
+      throw new Error('File writes are blocked by policy.')
+    }
     const active = this.sessionByTask.get(taskId)
     if (!active?.patchId) throw new Error('No current patch is waiting for approval.')
     await this.runtime.request({
@@ -406,16 +426,21 @@ export class TaskRuntime {
       task.runtimeSessionId = undefined
     })
     if (active) {
-      await this.runtime.request({
-        protocolVersion: PROTOCOL_VERSION,
-        requestId: opaqueId('request'),
-        type: 'session.cancel',
-        sessionId: SessionIdSchema.parse(active.sessionId)
-      })
-      this.taskBySession.delete(active.sessionId)
-      this.sessionByTask.delete(taskId)
+      try {
+        await this.runtime.request({
+          protocolVersion: PROTOCOL_VERSION,
+          requestId: opaqueId('request'),
+          type: 'session.cancel',
+          sessionId: SessionIdSchema.parse(active.sessionId)
+        })
+      } finally {
+        this.taskBySession.delete(active.sessionId)
+        this.sessionByTask.delete(taskId)
+        await this.releaseRoute(taskId)
+      }
+    } else {
+      await this.releaseRoute(taskId)
     }
-    await this.releaseRoute(taskId)
     return state
   }
 
@@ -426,7 +451,18 @@ export class TaskRuntime {
     try {
       const state = this.store.get()
       const task = this.requireTask(state, taskId)
+      if (task.status === 'cancelled') return
+      if (task.scope !== 'chat' && state.settings.permissions.readFiles === 'deny') {
+        throw new Error('File reads are blocked by policy.')
+      }
+      if (state.settings.permissions.network === 'deny') {
+        throw new Error('Network access is blocked by policy.')
+      }
       const route = await this.ensureRoute(task, state)
+      if (this.store.get().tasks.find((candidate) => candidate.id === taskId)?.status === 'cancelled') {
+        await this.releaseRoute(taskId)
+        return
+      }
       if (task.scope === 'chat' && route) {
         if (attachments.some((attachment)=>attachment.kind==='code'||attachment.kind==='browser')) throw new Error('일반 채팅에는 프로젝트 또는 브라우저 작업 컨텍스트를 첨부할 수 없습니다.')
         const globalMemories=state.memories.filter((memory)=>memory.scope==='global').slice(0,8).map((memory)=>memory.content).join('\n\n')
@@ -440,9 +476,13 @@ export class TaskRuntime {
         const conversationPrompt=[buildConversationPrompt(task,prompt),globalMemories?`Saved global context:\n${globalMemories}`:'',attachmentText].filter(Boolean).join('\n\n')
         const conversationSessionId=SessionIdSchema.parse(`session_chat_${task.id.replace(/[^A-Za-z0-9._:-]/gu,'_')}`)
         sessionId=conversationSessionId
+        await this.store.mutate((draft)=>{this.requireTask(draft,taskId).runtimeSessionId=conversationSessionId})
+        if (this.store.get().tasks.find((candidate) => candidate.id === taskId)?.status === 'cancelled') {
+          await this.releaseRoute(taskId)
+          return
+        }
         this.taskBySession.set(conversationSessionId,taskId)
         this.sessionByTask.set(taskId,{sessionId:conversationSessionId})
-        await this.store.mutate((draft)=>{this.requireTask(draft,taskId).runtimeSessionId=conversationSessionId})
         let result:{text:string;inputTokens:number;outputTokens:number}
         if(route.provider==='openai-codex'){
           result=await this.runtime.request({
@@ -472,6 +512,10 @@ export class TaskRuntime {
       }
       const mcpContexts: McpPromptContext[] = []
       for (const server of (task.scope === 'chat' ? [] : activeMcpServers(state).slice(0, 2))) {
+        if (this.store.get().tasks.find((candidate) => candidate.id === taskId)?.status === 'cancelled') {
+          await this.releaseRoute(taskId)
+          return
+        }
         const controller = new AbortController()
         const timeout = setTimeout(() => controller.abort(), 6_000)
         try {
@@ -504,10 +548,13 @@ export class TaskRuntime {
       ).slice(0, 8).length
       const nextSessionId = SessionIdSchema.parse(opaqueId('session'))
       sessionId = nextSessionId
-      this.taskBySession.set(nextSessionId, taskId)
-      this.sessionByTask.set(taskId, { sessionId: nextSessionId })
+      let shouldDispatch = true
       await this.store.mutate((draft) => {
         const current = this.requireTask(draft, taskId)
+        if (current.status === 'cancelled') {
+          shouldDispatch = false
+          return
+        }
         current.runtimeSessionId = nextSessionId
         if (enabledSkillNames.length > 0) {
           current.events.push(event('tool', `Skills · ${enabledSkillNames.join(', ')}`, 'Bounded context attached'))
@@ -517,6 +564,13 @@ export class TaskRuntime {
         }
         current.updatedAt = new Date().toISOString()
       })
+      if (
+        !shouldDispatch ||
+        this.store.get().tasks.find((candidate) => candidate.id === taskId)?.status === 'cancelled'
+      ) {
+        await this.releaseRoute(taskId)
+        return
+      }
       const selectedModel = task.modelId === 'auto'
         ? undefined
         : state.models.find((candidate) => candidate.id === task.modelId)?.remoteId
@@ -536,6 +590,8 @@ export class TaskRuntime {
       const runWithRoot=task.scope==='chat'
         ? async(operation:(projectRoot:string)=>Promise<unknown>)=>{if(!this.chatWorkspaceRoot)throw new Error('일반 채팅 런타임 작업 영역을 사용할 수 없습니다.');await mkdir(this.chatWorkspaceRoot,{recursive:true,mode:0o700});return operation(this.chatWorkspaceRoot)}
         : async(operation:(projectRoot:string)=>Promise<unknown>)=>this.projects.withRoot(ProjectIdSchema.parse(task.projectId),operation)
+      this.taskBySession.set(nextSessionId, taskId)
+      this.sessionByTask.set(taskId, { sessionId: nextSessionId })
       await runWithRoot((projectRoot) =>
         this.runtime.request({
           protocolVersion: PROTOCOL_VERSION,
@@ -555,7 +611,8 @@ export class TaskRuntime {
           ...(images.length > 0 ? { images } : {}),
           ...(route?.provider || selectedProvider ? { provider: route?.provider ?? selectedProvider } : {}),
           ...(route?.model || selectedModel ? { model: route?.model ?? selectedModel } : {}),
-          ...(route?.credential ? { credential: route.credential } : {})
+          ...(route?.credential ? { credential: route.credential } : {}),
+          ...runtimeSessionPolicy(task, state),
         })
       )
     } catch (cause) {
@@ -762,6 +819,11 @@ export class TaskRuntime {
       ...(task.accountId ? { existingAccountId: task.accountId } : {})
     })
     const latest = this.store.get()
+    const latestTask = latest.tasks.find(({ id }) => id === task.id)
+    if (latestTask?.status === 'cancelled') {
+      await this.leases.release(binding.connectionId)
+      return undefined
+    }
     const account = latest.accounts.find(({ id }) => id === binding.accountId)
     const model = latest.models.find(({ id }) => id === binding.modelId)
     const provider = latest.providers.find(({ id }) => id === binding.providerId)

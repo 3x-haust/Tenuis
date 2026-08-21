@@ -4,7 +4,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { DEFAULT_STATE } from '../shared/defaults'
 import { normalizeExtensionResources } from '../shared/extension-policy'
-import type { AppState, SelectionIntent } from '../shared/types'
+import type { AppSettings, AppState, SelectionIntent } from '../shared/types'
 
 interface SecretRecord {
   accountId: string
@@ -256,6 +256,12 @@ export class LocalStore {
     return this.serialize(async () => {
       await this.recoverJournal()
       return this.saveState(mergeState(next))
+    })
+  }
+
+  async updateSettings(settings: AppSettings): Promise<AppState> {
+    return this.mutate((state) => {
+      state.settings = structuredClone(settings)
     })
   }
 

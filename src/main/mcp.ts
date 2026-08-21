@@ -257,7 +257,8 @@ export async function collectMcpPromptContext(
 export function testMcpServer(server: McpServer): Promise<{ ok: boolean; detail: string }> {
   return new Promise((resolve) => {
     const child = spawn(server.command, server.args, {
-      env: process.env,
+      env: minimalEnvironment(),
+      shell: false,
       stdio: ['pipe', 'pipe', 'pipe']
     })
     let stdout = ''

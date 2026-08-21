@@ -13,7 +13,7 @@ async function launch(): Promise<{ application: ElectronApplication; page: Page;
   const project = join(root, 'coding-task')
   await cp(resolve('../3xhaustpi/packages/3xhaustpi/test/fixtures/coding-task'), project, { recursive: true })
   await writeFile(join(project, 'README.md'), '# Audit fixture\n', 'utf8')
-  const application = await electron.launch({ args: ['out/main/index.js', `--user-data-dir=${join(root, 'profile')}`, `--project=${project}`], cwd: process.cwd() })
+  const application = await electron.launch({ args: ['out/main/index.js', `--user-data-dir=${join(root, 'profile')}`, `--project=${project}`], cwd: process.cwd(), env: { ...process.env, X3HAUSTDESKTOP_E2E_STATE_WRITE: '1' } })
   const page = await application.firstWindow()
   await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1440, 1000))
   await expect.poll(() => page.evaluate(() => (globalThis as unknown as { threeXhaustDesktop: ThreeXhaustDesktopApi }).threeXhaustDesktop.runtime.status())).toBe('ready')

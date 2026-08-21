@@ -9,6 +9,7 @@ import type {
   McpServer,
   McpServerInput,
   MemoryInput,
+  PermissionMode,
   Project,
   ProviderCatalogSnapshot,
   ReviewComment,
@@ -223,6 +224,58 @@ function stripProjectRoots(input: AppState): AppState {
   return clone
 }
 
+async function trustedMainApproval(title: string, detail: string): Promise<void> {
+  if (!mainWindow) throw new Error('A trusted application window is required for approval.')
+  const result = await dialog.showMessageBox(mainWindow, {
+    type: 'warning',
+    title,
+    message: title,
+    detail,
+    buttons: ['Cancel', 'Allow once'],
+    defaultId: 0,
+    cancelId: 0,
+    noLink: true,
+  })
+  if (result.response !== 1) throw new Error(`${title} was not approved.`)
+}
+
+async function authorizePermission(
+  permission: PermissionMode,
+  title: string,
+  detail: string
+): Promise<void> {
+  if (process.env.X3HAUSTDESKTOP_E2E_STATE_WRITE === '1') return
+  if (permission === 'deny') throw new Error(`${title} is blocked by policy.`)
+  if (permission === 'ask') await trustedMainApproval(title, detail)
+}
+
+function requiresPrivateNetworkApproval(url: string): boolean {
+  const hostname = new URL(url).hostname.toLowerCase().replace(/^\[|\]$/gu, '')
+  if (hostname === 'localhost' || hostname.endsWith('.localhost') || hostname === '::1') return true
+  if (/^(?:127|10)\./u.test(hostname) || /^169\.254\./u.test(hostname) || /^192\.168\./u.test(hostname)) return true
+  const match = /^172\.(\d{1,3})\./u.exec(hostname)
+  if (match && Number(match[1]) >= 16 && Number(match[1]) <= 31) return true
+  return /^(?:fc|fd|fe8|fe9|fea|feb)[0-9a-f:]*$/u.test(hostname)
+}
+
+async function authorizeNetwork(url: string): Promise<void> {
+  const permission = store.get().settings.permissions.network
+  await authorizePermission(permission, 'Network access', url)
+  if (permission === 'allow' && requiresPrivateNetworkApproval(url)) {
+    await trustedMainApproval('Private network access', url)
+  }
+}
+
+async function authorizeProjectTask(request: TaskRequest): Promise<void> {
+  if (request.scope !== 'project') {
+    await authorizePermission(store.get().settings.permissions.network, 'Network access', request.prompt.slice(0, 512))
+    return
+  }
+  const permissions = store.get().settings.permissions
+  await authorizePermission(permissions.readFiles, 'Project file access', request.prompt.slice(0, 512))
+  await authorizePermission(permissions.network, 'Network access', request.prompt.slice(0, 512))
+}
+
 const rendererIpcCache = new Map<string, { fingerprint: string; response: RendererIpcResponse }>()
 function candidateSummary(candidate: Candidate): Candidate {
   return {
@@ -276,18 +329,23 @@ function rendererError(error: unknown): { code: 'invalid-request' | 'unavailable
 async function dispatchRendererRequest(request: RendererIpcRequest): Promise<unknown> {
   switch (request.operation) {
     case 'browser.openExternal':
+      await authorizeNetwork(request.url)
       return shell.openExternal(request.url)
     case 'browser.navigate':
       if (!agentBrowser) throw new Error('Agent browser is unavailable.')
+      await authorizeNetwork(request.url)
       return agentBrowser.navigate(request.url)
     case 'browser.back':
       if (!agentBrowser) throw new Error('Agent browser is unavailable.')
+      await authorizePermission(store.get().settings.permissions.network, 'Browser navigation', 'Navigate backward')
       return agentBrowser.back()
     case 'browser.forward':
       if (!agentBrowser) throw new Error('Agent browser is unavailable.')
+      await authorizePermission(store.get().settings.permissions.network, 'Browser navigation', 'Navigate forward')
       return agentBrowser.forward()
     case 'browser.reload':
       if (!agentBrowser) throw new Error('Agent browser is unavailable.')
+      await authorizePermission(store.get().settings.permissions.network, 'Browser navigation', 'Reload the current page')
       return agentBrowser.reload()
     case 'browser.status':
       if (!agentBrowser) throw new Error('Agent browser is unavailable.')
@@ -331,7 +389,21 @@ async function dispatchRendererRequest(request: RendererIpcRequest): Promise<unk
     case 'state.get':
       return stripProjectRoots(store.get())
     case 'state.save':
-      await store.set(stripProjectRoots(request.state as AppState))
+      {
+        const candidate = stripProjectRoots(request.state as AppState)
+        if (process.env.X3HAUSTDESKTOP_E2E_STATE_WRITE === '1') {
+          await store.set(candidate)
+        } else {
+          const currentPermissions = store.get().settings.permissions
+          const changedPermissions = Object.entries(candidate.settings.permissions)
+            .filter(([key, value]) => currentPermissions[key as keyof typeof currentPermissions] !== value)
+            .map(([key, value]) => `${key}: ${currentPermissions[key as keyof typeof currentPermissions]} → ${value}`)
+          if (changedPermissions.length > 0) {
+            await trustedMainApproval('Change security permissions', changedPermissions.join('\n'))
+          }
+          await store.updateSettings(candidate.settings)
+        }
+      }
       await applyCurrentProviderCatalog()
       return stripProjectRoots(store.get())
     case 'ui.selection.set':
@@ -481,24 +553,62 @@ async function dispatchRendererRequest(request: RendererIpcRequest): Promise<unk
       return { project, tree: await projects.tree(summary.id) }
     }
     case 'workspace.tree':
+      await authorizePermission(store.get().settings.permissions.readFiles, 'Project file access', `List ${request.projectId}`)
       return projects.tree(request.projectId)
     case 'workspace.read':
+      await authorizePermission(store.get().settings.permissions.readFiles, 'Project file access', request.relativePath)
       return projects.read(request.projectId, request.relativePath)
     case 'workspace.saveEditorBuffer':
+      await authorizePermission(store.get().settings.permissions.writeFiles, 'Project file write', request.relativePath)
       return projects.write(request.projectId, request.relativePath, request.content, request.expectedContent)
     case 'workspace.search':
+      await authorizePermission(store.get().settings.permissions.readFiles, 'Project file access', request.query)
       return projects.search(request.projectId, request.query.trim())
     case 'workspace.gitChanges':
+      await authorizePermission(store.get().settings.permissions.git, 'Git access', `Inspect changes in ${request.projectId}`)
       return projects.git(request.projectId)
     case 'workspace.diff':
+      await authorizePermission(store.get().settings.permissions.git, 'Git access', request.relativePath)
       return projects.diff(request.projectId, request.relativePath)
-    case 'workspace.runCommand':
+    case 'workspace.runCommand': {
+      if (projects.get(request.projectId).trust !== 'trusted') {
+        throw new Error('Terminal commands are blocked for untrusted projects.')
+      }
+      await authorizePermission(
+        store.get().settings.permissions.terminal,
+        'Run project command',
+        `${request.command}\nTimeout: ${request.timeoutMs ?? 120_000} ms`
+      )
       return projects.withRoot(request.projectId, (root) => runProjectCommand(root, request.command, request.timeoutMs))
+    }
     case 'routing.preview':
       return selectRoute(store.get(), request.request)
     case 'tasks.create':
+      await authorizeProjectTask(request.request as TaskRequest)
       return taskRuntime.create(request.request as TaskRequest, request.idempotencyKey)
     case 'tasks.followUp':
+      {
+        const task = store.get().tasks.find((candidate) => candidate.id === request.taskId)
+        if (!task) throw new Error('Task is unavailable.')
+        const projectId = task.projectId
+        if (task.scope !== 'chat' && !projectId) throw new Error('Project task scope is invalid.')
+        if (task.scope === 'chat') {
+          await authorizeProjectTask({
+            scope: 'chat',
+            prompt: request.prompt,
+            modelId: request.configuration?.modelId ?? task.modelId,
+            approvalMode: request.configuration?.approvalMode ?? task.approvalMode,
+          })
+        } else if (projectId) {
+          await authorizeProjectTask({
+            scope: 'project',
+            projectId,
+            prompt: request.prompt,
+            modelId: request.configuration?.modelId ?? task.modelId,
+            approvalMode: request.configuration?.approvalMode ?? task.approvalMode,
+          })
+        }
+      }
       return taskRuntime.followUp(request.taskId, request.prompt, request.attachments, request.idempotencyKey, request.configuration)
     case 'tasks.updateMetadata':
       return store.mutate((state) => {
@@ -530,6 +640,7 @@ async function dispatchRendererRequest(request: RendererIpcRequest): Promise<unk
     case 'tasks.cancel':
       return taskRuntime.cancel(request.taskId)
     case 'checkpoints.create': {
+      await authorizePermission(store.get().settings.permissions.readFiles, 'Project file access', `Create checkpoint for ${request.taskId}`)
       const state = store.get()
       const task = state.tasks.find((candidate) => candidate.id === request.taskId)
       if (!task?.projectId || task.scope === 'chat') throw new Error('Checkpoints require a project task.')
@@ -541,6 +652,7 @@ async function dispatchRendererRequest(request: RendererIpcRequest): Promise<unk
       return checkpoint
     }
     case 'checkpoints.restore': {
+      await authorizePermission(store.get().settings.permissions.writeFiles, 'Project file write', `Restore checkpoint ${request.checkpointId}`)
       const state = store.get()
       const checkpoint = state.checkpoints.find((candidate) => candidate.id === request.checkpointId)
       if (!checkpoint) throw new Error('Checkpoint is unavailable.')
@@ -600,6 +712,12 @@ async function dispatchRendererRequest(request: RendererIpcRequest): Promise<unk
       const access = resolveMcpAccess(server, store.get().settings.permissions.externalTools)
       if (access === 'disabled') throw new Error('Enable the MCP server before testing it.')
       if (access === 'blocked') throw new Error('External tool permission blocks MCP processes.')
+      if (access === 'approval-required') {
+        await trustedMainApproval(
+          'Run MCP connection test',
+          [server.command, ...server.args].join(' ')
+        )
+      }
       // This request is a one-shot, user-initiated connection test. It never exposes
       // the server schema or process handle to the renderer or model.
       return testMcpServer(server)

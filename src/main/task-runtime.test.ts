@@ -110,7 +110,131 @@ function completed(session: ReturnType<typeof SessionIdSchema.parse>): RuntimePu
   }
 }
 
+function deferred<T>() {
+  let resolve: ((value: T) => void) | undefined
+  const promise = new Promise<T>((resolvePromise) => {
+    resolve = resolvePromise
+  })
+  return {
+    promise,
+    resolve: (value: T) => resolve?.(value),
+  }
+}
+
 describe('TaskRuntime durable recovery', () => {
+  it('does not dispatch a coding session after cancellation wins during route acquisition', async () => {
+    const store = new MemoryStore()
+    store.state.tasks = []
+    store.state.accounts = [{
+      id: 'account_cancel_race_0001',
+      providerId: 'provider-openai',
+      name: 'Cancel race account',
+      authType: 'api-key',
+      enabled: true,
+      priority: 1,
+      reserveRatio: 0.05,
+      maxConcurrency: 1,
+      activeSessions: 0,
+      usage: { usedRatio: null, inputTokens: 0, outputTokens: 0, costUsd: 0, estimated: false },
+      modelIds: ['model-gpt-5']
+    }]
+    store.secrets.set('account_cancel_race_0001', 'private-test-key')
+    const acquired = deferred<{
+      binding: {
+        protocolVersion: 1
+        connectionId: 'connection_cancel_race_0001'
+        integrationId: 'integration_3xhaustpi'
+        engineId: 'engine_3xhaustpi'
+        providerId: 'provider-openai'
+        accountId: 'account_cancel_race_0001'
+        modelId: 'model-gpt-5'
+        profileId: 'profile_cancel_race_0001'
+        createdAt: '2026-08-21T00:00:00.000Z'
+        credentialRef: 'credential_cancel_race_0001'
+      }
+      reason: string
+    }>()
+    const leases = {
+      acquire: vi.fn(() => acquired.promise),
+      release: vi.fn(async () => undefined),
+    }
+    const runtime = new FakeRuntime()
+    const tasks = new TaskRuntime(
+      store as unknown as LocalStore,
+      { withRoot: async (_projectId: string, operation: (root: string) => Promise<unknown>) => operation('/tmp/project') } as unknown as ProjectRegistry,
+      runtime as unknown as RuntimeSupervisor,
+      leases as unknown as ProviderLeaseRouter
+    )
+
+    const created = await tasks.create({
+      scope: 'project',
+      projectId: 'project_recovery_0001',
+      prompt: 'must never start',
+      modelId: 'model-gpt-5',
+      approvalMode: 'show'
+    })
+    await vi.waitFor(() => expect(leases.acquire).toHaveBeenCalledOnce())
+    await tasks.cancel(created.task.id)
+    acquired.resolve({
+      binding: {
+        protocolVersion: 1,
+        connectionId: 'connection_cancel_race_0001',
+        integrationId: 'integration_3xhaustpi',
+        engineId: 'engine_3xhaustpi',
+        providerId: 'provider-openai',
+        accountId: 'account_cancel_race_0001',
+        modelId: 'model-gpt-5',
+        profileId: 'profile_cancel_race_0001',
+        createdAt: '2026-08-21T00:00:00.000Z',
+        credentialRef: 'credential_cancel_race_0001',
+      },
+      reason: 'test route',
+    })
+
+    await vi.waitFor(() => expect(leases.release).toHaveBeenCalledWith('connection_cancel_race_0001'))
+    expect(runtime.requests.some(({ type }) => type === 'session.start')).toBe(false)
+    expect(store.state.tasks[0]?.status).toBe('cancelled')
+  })
+
+  it('transmits approval and permission policy with the coding session', async () => {
+    const store = new MemoryStore()
+    store.state.tasks = []
+    store.state.projects = [{
+      id: 'project_recovery_0001',
+      name: 'Untrusted fixture',
+      trust: 'untrusted',
+      git: { isRepository: true },
+      openedAt: '2026-08-21T00:00:00.000Z',
+      rules: '',
+      excludedPaths: [],
+      validationCommands: [],
+    }]
+    store.state.settings.permissions.writeFiles = 'allow'
+    store.state.settings.permissions.terminal = 'allow'
+    const runtime = new FakeRuntime()
+    const tasks = new TaskRuntime(
+      store as unknown as LocalStore,
+      { withRoot: async (_projectId: string, operation: (root: string) => Promise<unknown>) => operation('/tmp/project') } as unknown as ProjectRegistry,
+      runtime as unknown as RuntimeSupervisor
+    )
+
+    await tasks.create({
+      scope: 'project',
+      projectId: 'project_recovery_0001',
+      prompt: 'apply safely',
+      modelId: 'auto',
+      approvalMode: 'direct'
+    })
+
+    await vi.waitFor(() => expect(runtime.requests.some(({ type }) => type === 'session.start')).toBe(true))
+    expect(runtime.requests.find(({ type }) => type === 'session.start')).toMatchObject({
+      type: 'session.start',
+      approvalMode: 'direct',
+      permissions: store.state.settings.permissions,
+      strict: true,
+    })
+  })
+
   it('attaches only enabled skills and correctly scoped bounded memory', () => {
     const prompt = buildTaskPrompt(
       'Fix the login issue.',

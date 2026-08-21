@@ -184,4 +184,32 @@ describe('persisted profile migration', () => {
     expect(await stat(canonical).then(() => true, () => false)).toBe(false)
     expect((await readdir(appData)).some((name) => name.includes('.migration-stage-'))).toBe(false)
   })
+
+  it('preserves a recovery journal for retry when safe storage is unavailable', async () => {
+    const { canonical, legacy } = await fixture()
+    await mkdir(legacy, { recursive: true })
+    const recoveryState = { settings: { theme: 'dark' } }
+    const recoverySecrets = [{ accountId: 'account-1', encrypted: Buffer.from('legacy:recovery-secret').toString('base64') }]
+    await writeFile(join(legacy, 'state-secrets.recovery.json'), JSON.stringify({
+      version: 1,
+      transactionId: 'transaction-safe-storage',
+      state: recoveryState,
+      secrets: recoverySecrets,
+      stateDigest: digest(recoveryState),
+      secretsDigest: digest(recoverySecrets),
+    }))
+    const unavailable: ThreeXhaustDesktopMigrationStorage = {
+      isEncryptionAvailable: () => false,
+      encryptString: () => Buffer.from('unavailable'),
+      decryptString: () => {
+        throw new Error('unavailable')
+      },
+    }
+
+    await expect(
+      migrateLegacyProfile({ canonicalDirectory: canonical, legacyDirectory: legacy, storage: unavailable })
+    ).rejects.toThrow(/safe storage|encryption/i)
+    expect(await stat(canonical).then(() => true, () => false)).toBe(false)
+    expect(await stat(join(legacy, 'state-secrets.recovery.json')).then(() => true, () => false)).toBe(true)
+  })
 })

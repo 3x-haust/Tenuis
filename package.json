@@ -20,9 +20,13 @@
     "node": ">=22.19.0",
     "npm": ">=10"
   },
+  "threeXhaustPiSource": {
+    "repository": "3x-haust/3xhaustPi",
+    "commit": "1aac40ab20799cc402cf489a2fac2463858c5735"
+  },
   "scripts": {
     "dev": "electron-vite dev",
-    "build": "electron-vite build",
+    "build": "npm run verify:3xhaustpi-source && electron-vite build",
     "build:smoke": "npm run typecheck && npm run build",
     "start": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
@@ -34,6 +38,7 @@
     "test:e2e:perf": "playwright test tests/electron-performance.spec.ts --workers=1",
     "test:tui:visual": "playwright test tests/tui-visual.spec.ts --workers=1",
     "test:benchmark:executors": "vitest run src/runtime/executor-benchmark-artifact.test.ts",
+    "verify:3xhaustpi-source": "node scripts/verify-3xhaustpi-source.mjs",
     "package": "npm run build && electron-builder",
     "package:dir": "npm run build && cross-env CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --dir --publish never",
     "package:smoke": "npm run package:dir && node scripts/package-smoke.mjs",

@@ -104,6 +104,39 @@ describe('LocalStore', () => {
     expect(reopened.get().skills.map((skill) => skill.id)).toHaveLength(20)
   })
 
+  it('patches settings without replacing newer task state', async () => {
+    const directory = await fixture()
+    const store = new LocalStore({ directory, safeStorage })
+    await store.load()
+    const staleSettings = store.get().settings
+    await store.mutate((state) => {
+      state.tasks.push({
+        id: 'task-newer-state',
+        scope: 'chat',
+        title: 'Newer task',
+        prompt: 'keep me',
+        status: 'running',
+        modelId: 'auto',
+        pinnedRoute: false,
+        spentUsd: 0,
+        inputTokens: 0,
+        outputTokens: 0,
+        messages: [],
+        queuedPrompts: [],
+        events: [],
+        changedFiles: [],
+        createdAt: '2026-08-21T00:00:00.000Z',
+        updatedAt: '2026-08-21T00:00:00.000Z',
+        approvalMode: 'show',
+      })
+    })
+
+    await store.updateSettings({ ...staleSettings, theme: 'light' })
+
+    expect(store.get().settings.theme).toBe('light')
+    expect(store.get().tasks.map(({ id }) => id)).toContain('task-newer-state')
+  })
+
   it('backs up corrupt state JSON, records a diagnostic, and starts from safe defaults', async () => {
     const directory = await fixture()
     await writeFile(join(directory, 'state.json'), '{broken', { mode: 0o600 })

@@ -1,8 +1,23 @@
 import { describe, expect, it } from 'vitest'
-import { RUNTIME_EVENT_DATABASE_NAME, RUNTIME_SESSION_DATABASE_NAME, RuntimeReadySchema, RuntimeRequestSchema, RuntimeResponseSchema } from './runtime-wire'
+import { RUNTIME_EVENT_DATABASE_NAME, RUNTIME_SESSION_DATABASE_NAME, RuntimeReadySchema, RuntimeRequestSchema, RuntimeResponseSchema, shouldAutoApproveRuntimeSession } from './runtime-wire'
 import * as runtimeWire from './runtime-wire'
 
 const requestId = 'request-runtime-0001'
+const sessionPolicy = {
+  approvalMode: 'show',
+  permissions: {
+    readFiles: 'allow',
+    writeFiles: 'ask',
+    deleteFiles: 'ask',
+    terminal: 'ask',
+    git: 'ask',
+    network: 'allow',
+    externalTools: 'ask',
+    computerUse: 'ask',
+    outsideProject: 'deny',
+  },
+  strict: true,
+} as const
 
 describe('runtime wire protocol', () => {
   it('uses canonical runtime database names', () => {
@@ -14,6 +29,25 @@ describe('runtime wire protocol', () => {
     expect(RuntimeRequestSchema.safeParse({ protocolVersion: 1, requestId, type: 'runtime.ping' }).success).toBe(true)
     expect(RuntimeRequestSchema.safeParse({ protocolVersion: 2, requestId, type: 'runtime.ping' }).success).toBe(false)
     expect(RuntimeRequestSchema.safeParse({ protocolVersion: 1, requestId, type: 'runtime.ping', shell: 'whoami' }).success).toBe(false)
+  })
+
+  it('auto-approves only direct sessions with explicit write permission', () => {
+    const direct = RuntimeRequestSchema.parse({
+      protocolVersion: 1,
+      requestId,
+      type: 'session.resume',
+      sessionId: 'session_runtime_policy_0001',
+      ...sessionPolicy,
+      approvalMode: 'direct',
+      permissions: { ...sessionPolicy.permissions, writeFiles: 'allow' },
+    })
+    if (direct.type !== 'session.resume') throw new Error('Expected a session resume request.')
+    expect(shouldAutoApproveRuntimeSession(direct)).toBe(true)
+    expect(shouldAutoApproveRuntimeSession({ ...direct, approvalMode: 'show' })).toBe(false)
+    expect(shouldAutoApproveRuntimeSession({
+      ...direct,
+      permissions: { ...direct.permissions, writeFiles: 'ask' },
+    })).toBe(false)
   })
 
   it('bounds event frame requests', () => {
@@ -40,6 +74,7 @@ describe('runtime wire protocol', () => {
         prompt: 'Inspect the runtime',
         provider: 'openai-codex',
         model: 'gpt-5.6-terra',
+        ...sessionPolicy,
       }).success
     ).toBe(true)
     for (const type of ['session.steer', 'session.followUp'] as const) {
@@ -74,6 +109,7 @@ describe('runtime wire protocol', () => {
       connectionBindingId: 'binding-1',
       projectRoot: '/tmp/3xhaustdesktop-project',
       prompt: 'Inspect the screenshot',
+      ...sessionPolicy,
     }
     expect(RuntimeRequestSchema.safeParse({
       ...start,

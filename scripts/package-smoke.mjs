@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import { existsSync, readdirSync, statSync } from 'node:fs'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
+import { _electron as electron } from '@playwright/test'
 
 const release = resolve('release')
 assert.ok(existsSync(release), 'release directory does not exist')
@@ -24,4 +27,17 @@ const executableNames = process.platform === 'win32'
   : ['3xhaustdesktop', '3xhaustDesktop']
 const executable = find(release, (path) => executableNames.includes(basename(path)) && !statSync(path).isDirectory())
 assert.ok(executable, `packaged executable was not found (${executableNames.join(', ')})`)
-console.log(`Package smoke passed: ${executable}`)
+
+const profile = await mkdtemp(join(tmpdir(), '3xhaustdesktop-package-smoke-'))
+const application = await electron.launch({
+  executablePath: executable,
+  args: [`--user-data-dir=${profile}`],
+})
+try {
+  const window = await application.firstWindow({ timeout: 30_000 })
+  assert.equal(await window.title(), '3xhaustDesktop')
+} finally {
+  await application.close()
+  await rm(profile, { recursive: true, force: true })
+}
+console.log(`Package launch smoke passed: ${executable}`)

@@ -414,6 +414,15 @@ export async function migrateLegacyProfile(options: ThreeXhaustDesktopProfileMig
   const copiedPaths: string[] = []
   const budget: CopyBudget = { files: 0, bytes: 0 }
   const secretsMigrated = options.storage.isEncryptionAvailable()
+  if (!secretsMigrated) {
+    const secretState = await Promise.all([
+      metadata(join(legacyDirectory, 'secrets.json')),
+      metadata(join(legacyDirectory, 'state-secrets.recovery.json')),
+    ])
+    if (secretState.some(Boolean)) {
+      throw new Error('Profile migration requires safe storage before encrypted state can be preserved.')
+    }
+  }
   try {
     await mkdir(stage, { mode: 0o700 })
     for (const entry of await readdir(legacyDirectory, { withFileTypes: true })) {

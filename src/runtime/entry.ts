@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { resumeCodingTask, runCodingTask, runConversation, type CodingTaskEvent, type CodingTaskPatchProposal } from '3xhaustpi/runtime'
 import { parseApprovalDecision, PROTOCOL_VERSION } from '../shared/protocol'
-import { RUNTIME_EVENT_DATABASE_NAME, RUNTIME_SESSION_DATABASE_NAME, RuntimePushSchema, RuntimeRequestSchema, RuntimeResponseSchema, type RuntimeRequest } from '../shared/runtime-wire'
+import { RUNTIME_EVENT_DATABASE_NAME, RUNTIME_SESSION_DATABASE_NAME, RuntimePushSchema, RuntimeRequestSchema, RuntimeResponseSchema, shouldAutoApproveRuntimeSession, type RuntimeRequest } from '../shared/runtime-wire'
 import { compileSemanticOutput } from '../shared/semantic-runtime'
 import { EventStore } from './event-store'
 import { MutationCoordinator } from './mutation-coordinator'
@@ -143,7 +143,8 @@ async function execute(request: RuntimeRequest): Promise<unknown> {
       projectRoot: request.projectRoot,
       objective: request.prompt,
       ...(request.images ? { images: request.images } : {}),
-      approve: false,
+      approve: shouldAutoApproveRuntimeSession(request),
+      strict: request.strict,
       statePath: join(dataDirectory, RUNTIME_SESSION_DATABASE_NAME),
       sessionId: request.sessionId,
       preserveProviderSession: true,
@@ -175,7 +176,8 @@ async function execute(request: RuntimeRequest): Promise<unknown> {
     const active: ActiveCodingSession = { controller }
     activeCodingSessions.set(request.sessionId, active)
     void resumeCodingTask({
-      approve: false,
+      approve: shouldAutoApproveRuntimeSession(request),
+      strict: request.strict,
       statePath: join(dataDirectory, RUNTIME_SESSION_DATABASE_NAME),
       sessionId: request.sessionId,
       preserveProviderSession: true,
